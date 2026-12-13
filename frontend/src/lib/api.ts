@@ -1,0 +1,98 @@
+/**
+ * Talks to the Django API.
+ *
+ * The API address comes from NEXT_PUBLIC_API_URL (see .env.example);
+ * it defaults to http://localhost:8000 for a laptop.
+ * After login the access and refresh tokens are kept in the browser's
+ * localStorage. When the access token expires, it is refreshed once.
+ */
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+
+const ACCESS = "stayhub.access";
+const REFRESH = "stayhub.refresh";
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export const tokens = {
+  get access() {
+    return typeof window === "undefined" ? null : localStorage.getItem(ACCESS);
+  },
+  get refresh() {
+    return typeof window === "undefined" ? null : localStorage.getItem(REFRESH);
+  },
+  set(access: string, refresh?: string) {
+    localStorage.setItem(ACCESS, access);
+    if (refresh) localStorage.setItem(REFRESH, refresh);
+  },
+  clear() {
+    localStorage.removeItem(ACCESS);
+    localStorage.removeItem(REFRESH);
+  },
+};
+
+async function refreshAccess(): Promise<boolean> {
+  const refresh = tokens.refresh;
+  if (!refresh) return false;
+  const r = await fetch(`${API_URL}/api/auth/token/refresh/`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh }),
+  });
+  if (!r.ok) return false;
+  const data = await r.json();
+  tokens.set(data.access, data.refresh);
+  return true;
+}
+
+export async function api<T = unknown>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set("Accept", "application/json");
+  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (tokens.access) headers.set("Authorization", `Bearer ${tokens.access}`);
+  let r: Response;
+  try {
+    r = await fetch(`${API_URL}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError(0, `Cannot reach the StayHub server at ${API_URL}. Is the backend running?`);
+  }
+  if (r.status === 401 && retry && (await refreshAccess())) return api<T>(path, init, false);
+  if (!r.ok) {
+    let msg = r.statusText;
+    try {
+      const body = await r.json();
+      msg = body.detail || JSON.stringify(body);
+    } catch {}
+    throw new ApiError(r.status, msg);
+  }
+  return r.json() as Promise<T>;
+}
+
+export async function login(username: string, password: string) {
+  const data = await api<{ access: string; refresh: string }>(
+    "/api/auth/token/",
+    { method: "POST", body: JSON.stringify({ username, password }) },
+    false,
+  );
+  tokens.set(data.access, data.refresh);
+}
+
+export type Page<T> = { count: number; next: string | null; previous: string | null; results: T[] };
+
+export type MenuItem = { code: string; name: string; icon: string; route: string; access: "FULL" | "VIEW" };
+
+export type Me = {
+  id: number;
+  username: string;
+  name: string;
+  role: { code: string; name: string } | null;
+  level: number;
+  is_super_admin: boolean;
+  org_unit: { id: number; name: string; path: string; level: number } | null;
+  govt_rate_eligible: boolean;
+  approval_rights: string[];
+  menu: MenuItem[];
+};

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# StayHub one-time setup for macOS and Linux. Run from the stayhub folder: bash scripts/setup.sh
+set -e
+cd "$(dirname "$0")/.."
+cd backend
+python3 -m venv .venv
+. .venv/bin/activate
+pip install --upgrade pip
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py seed_demo
+cd ../frontend
+npm install
+echo
+echo "Setup finished. Start the backend:  cd backend && . .venv/bin/activate && python manage.py runserver"
+echo "Start the dashboard in a second terminal:  cd frontend && npm run dev"
