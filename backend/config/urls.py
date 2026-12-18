@@ -7,6 +7,7 @@ StayHub web addresses.
     /api/dashboard/summary/ KPI tiles and charts
     /api/masters/           catalogue of all master endpoints
     /api/masters/<app>/<model>/   one endpoint per master
+    /api/properties/        guest houses: list, detail, add a guest house, add rooms
     /api/users/             user management (Super admin only)
     /api/docs/              interactive API documentation (Swagger)
 """
@@ -26,6 +27,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from apps.core.api import register_app_masters
 from apps.core.dashboard import dashboard_summary
 from apps.core.scoping import can_view
+from apps.org.api import PropertyViewSet
 from apps.users.api import UserViewSet, me
 
 admin.site.site_header = "StayHub administration"
@@ -34,6 +36,7 @@ admin.site.index_title = "Masters and settings"
 
 router = DefaultRouter()
 router.register("users", UserViewSet, basename="users")
+router.register("properties", PropertyViewSet, basename="properties")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",

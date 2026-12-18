@@ -21,7 +21,9 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Dashboard** (`frontend/`) | **Next.js + TypeScript + Tailwind + ECharts**. Login, a menu that changes with the user's role, KPI tiles and charts, Properties, Masters and Users screens. |
 | **Seed data** | 49 guest houses in 6 clusters, 988 rooms with the same room counts and rates as the demo HTML, and 11 demo users (one per role). |
 | **Excel import** | Brings old guest house data in from an Excel sheet (`import_excel`). |
-| **Tests** | 9 automatic checks that the access rules work (`python manage.py test`). |
+| **Guest house and room screens** | Open any guest house to edit its details and rooms, add a run of rooms (e.g. 201 to 210), or switch a room off. Head office adds new guest houses. Room counts per type always match the real rooms. |
+| **User setup** | The Super admin adds users, picks their role and where they work, gives govt-rate eligibility and approval rights, and resets passwords, all from the Users & rights screen. |
+| **Tests** | 21 automatic checks that the access rules and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy and revenue numbers are **sample figures** until the Bookings module is built. Guest houses, rooms and rates are real data from the masters.
 
@@ -83,8 +85,10 @@ These are for trying the system. Before real use, the Super admin changes their 
 ### Things to try
 
 * Sign in as `ho.admin`, then as `pm.sukhatal`: the dashboard, the menu and the Properties list change with the level.
+* Sign in as `ho.admin`, open **Properties**, click *TRH Sukhatal*, then **Add rooms**. Then sign in as `pm.sukhatal`: the same page lets them edit phone, email and timings, but the name, cluster and GSTIN show a padlock (head office only).
+* Sign in as `superadmin`, open **Users & rights**, click **Add user**. Choose the role first; the *Works in* list then shows only units that fit that role.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
-* Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any master. *Users* is where the Super admin creates logins, gives govt-rate eligibility and approval rights.
+* Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
 
 ### If you prefer typing the commands
@@ -108,6 +112,35 @@ npm run dev
 ```
 
 On macOS or Linux, run `bash scripts/setup.sh` once, then the same two commands (use `source .venv/bin/activate`).
+
+---
+
+## Guest houses, rooms and users
+
+![Guest house page for head office](docs/screenshots/06-guest-house-head-office.png)
+
+* **Properties** lists every guest house in your scope with its rooms per type. Click one to open it.
+* **Who may change what on a guest house:** the property manager (L4) edits phone, email, address, timings, seasonal closure and description. Only head office (L2) and above may rename it, move it to another cluster, change its GSTIN, or open / close it for booking. Moving a guest house to another cluster also moves who can see it.
+* **Rooms:** *Add rooms* creates rooms with numbers in a row. The pencil on a room changes its type, beds, block, status or switches it off. The room-type counts (e.g. "Deluxe 7 rooms", "Dormitory 18 beds") are worked out from the rooms, so they are never out of step.
+* **Users & rights** (Super admin only): add a user, choose role and unit, tick *May book at govt rates*, pick which requests they may approve, switch a login off, or set a new password when someone forgets theirs. The Super admin cannot switch off their own login by mistake.
+
+![Super admin adding a user](docs/screenshots/10-add-user.png)
+
+---
+
+## Setting up for real use (no demo logins)
+
+The demo users all share one known password, so a real installation starts without them:
+
+```
+cd backend
+.venv\Scripts\activate
+python manage.py migrate
+python manage.py seed_demo --no-demo-users
+python manage.py create_superadmin
+```
+
+`seed_demo --no-demo-users` loads the masters and the 49 guest houses with their rooms, but no logins. `create_superadmin` asks for a username and a password (typed twice, never shown) and creates the one Super admin. That person then signs in and creates every other user from **Users & rights**. Run `create_superadmin` again with the same username to reset a forgotten Super admin password.
 
 ---
 
@@ -194,7 +227,7 @@ Set `DJANGO_DEBUG=False` and a long `DJANGO_SECRET_KEY` on any server.
 | `'python' is not recognized` | Reinstall Python and tick "Add python.exe to PATH". Then open a new Command Prompt. |
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
-| "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can reset it in Django admin. |
+| "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
 | Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate` and `python manage.py seed_demo`. |
 | Port 8000 or 3000 already in use | Close the other program, or restart the computer. |
 

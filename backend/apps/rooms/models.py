@@ -42,7 +42,13 @@ class RoomCategory(MasterModel):
 
 
 class PropertyRoomCategory(ActiveModel):
-    """How many rooms (or dorm beds) of each category a property has."""
+    """
+    How many rooms (or dorm beds) of each category a property has.
+
+    ``count`` is worked out from the Room rows (see ``refresh_inventory``), so the
+    number on screens always matches the rooms that really exist. Add or switch off
+    rooms to change it.
+    """
 
     property = models.ForeignKey(Property, on_delete=models.PROTECT, related_name="room_categories")
     room_category = models.ForeignKey(RoomCategory, on_delete=models.PROTECT)
@@ -53,6 +59,7 @@ class PropertyRoomCategory(ActiveModel):
     EDIT_LEVEL = Level.HEAD_OFFICE
     SCOPE_PATH = "property__org_unit__path"
     MODULE = "PROPERTIES"
+    READ_ONLY_FIELDS = ("count",)
 
     class Meta:
         unique_together = [("property", "room_category")]
@@ -107,6 +114,32 @@ class Room(ActiveModel):
 
     def __str__(self):
         return f"{self.property.short_name} #{self.room_no}"
+
+
+def refresh_inventory(property_id: int) -> None:
+    """
+    Recount a guest house's sellable inventory per room category from its active rooms.
+
+    A dormitory is sold per bed, so it counts beds; every other category counts rooms.
+    Called automatically whenever a room is added, changed or switched off.
+    """
+    from django.db.models import Count, Sum
+
+    totals = {
+        row["category"]: row
+        for row in Room.objects.filter(property_id=property_id, is_active=True)
+        .values("category").annotate(rooms=Count("id"), beds=Sum("beds"))
+    }
+    existing = {p.room_category_id: p for p in PropertyRoomCategory.objects.filter(property_id=property_id)}
+    for cat in RoomCategory.objects.filter(pk__in=set(totals) | set(existing)):
+        row = totals.get(cat.pk)
+        count = (row["beds"] if cat.sold_per_bed else row["rooms"]) if row else 0
+        prc = existing.get(cat.pk)
+        if prc is None:
+            PropertyRoomCategory.objects.create(property_id=property_id, room_category=cat, count=count)
+        elif prc.count != count or prc.is_active != (count > 0):
+            prc.count, prc.is_active = count, count > 0
+            prc.save(update_fields=["count", "is_active", "updated_at"])
 
 
 class OutOfOrderReason(MasterModel):

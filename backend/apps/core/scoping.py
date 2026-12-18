@@ -95,3 +95,17 @@ def can_create_model(user, model) -> bool:
         return False
     create_level = getattr(model, "CREATE_LEVEL", None)
     return create_level is None or is_super(user) or user_level(user) <= create_level
+
+
+def locked_fields(user, model) -> set[str]:
+    """
+    Fields of ``model`` this user may not change, even when they may edit the row.
+
+    A model lists them in ``FIELD_EDIT_LEVELS``, for example a property manager
+    (L4) may edit their guest house's phone number but only head office (L2)
+    may rename it or move it to another cluster.
+    """
+    if is_super(user):
+        return set()
+    level = user_level(user)
+    return {f for f, need in getattr(model, "FIELD_EDIT_LEVELS", {}).items() if level > need}

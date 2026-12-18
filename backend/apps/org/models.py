@@ -106,6 +106,12 @@ class Property(ActiveModel):
 
     EDIT_LEVEL = Level.PROPERTY  # L4 may edit contact and photos of their own property
     CREATE_LEVEL = Level.HEAD_OFFICE  # only head office adds a guest house
+    # ...but only head office may rename it, move it, change its GSTIN or open / close it.
+    FIELD_EDIT_LEVELS = {
+        "org_unit": Level.HEAD_OFFICE, "name": Level.HEAD_OFFICE, "short_name": Level.HEAD_OFFICE,
+        "cluster": Level.HEAD_OFFICE, "district": Level.HEAD_OFFICE, "gstin": Level.HEAD_OFFICE,
+        "open_for_booking": Level.HEAD_OFFICE, "is_active": Level.HEAD_OFFICE,
+    }
     MODULE = "PROPERTIES"
     SCOPE_PATH = "org_unit__path"
 
@@ -116,6 +122,28 @@ class Property(ActiveModel):
 
     def __str__(self):
         return self.name
+
+    def clean(self):
+        if self.org_unit_id and self.org_unit.level != Level.PROPERTY:
+            raise ValidationError({"org_unit": "A guest house needs a level 4 (guest house) unit."})
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        # Keep the access tree in step: the guest house's unit sits under its cluster's unit,
+        # so moving a guest house to another cluster moves who can see it.
+        unit = self.org_unit
+        changed = False
+        if self.cluster_id and unit.parent_id != self.cluster.org_unit_id:
+            unit.parent_id = self.cluster.org_unit_id
+            changed = True
+        if unit.name != self.name:
+            unit.name = self.name
+            changed = True
+        if unit.is_active != self.is_active:
+            unit.is_active = self.is_active
+            changed = True
+        if changed:
+            unit.save()
 
 
 class Department(MasterModel):

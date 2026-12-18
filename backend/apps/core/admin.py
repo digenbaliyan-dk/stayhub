@@ -10,7 +10,7 @@ made inactive instead.
 
 from django.contrib import admin
 
-from .scoping import can_create_model, can_edit_model, can_view, is_super, scope_queryset
+from .scoping import can_create_model, can_edit_model, can_view, is_super, locked_fields, scope_queryset
 
 
 class StayHubAdmin(admin.ModelAdmin):
@@ -40,6 +40,9 @@ class StayHubAdmin(admin.ModelAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         fields = [f for f in self.readonly_fields if hasattr(self.model, f)]
+        fields += list(getattr(self.model, "READ_ONLY_FIELDS", ()))
+        if obj is not None:  # on a new row the user fills everything; FIELD_EDIT_LEVELS guard later changes
+            fields += sorted(locked_fields(request.user, self.model))
         return fields
 
     def save_model(self, request, obj, form, change):
