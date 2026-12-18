@@ -4,14 +4,16 @@ from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers, viewsets
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from apps.core.permissions import IsSuperAdmin
 from apps.core.scoping import is_super, module_access, user_level
 
-from .models import Module, User
+from apps.org.models import Department, OrgUnit
+
+from .models import ApprovalType, Module, Role, User
 
 
 class UserSerializer(serializers.ModelSerializer):
@@ -24,11 +26,24 @@ class UserSerializer(serializers.ModelSerializer):
         fields = [
             "id", "username", "password", "first_name", "last_name", "email", "mobile", "employee_id",
             "role", "role_name", "org_unit", "org_unit_name", "department", "language", "mfa_enabled",
-            "govt_rate_eligible", "approval_rights", "is_active", "last_login",
+            "govt_rate_eligible", "approval_rights", "is_staff", "is_active", "last_login", "date_joined",
         ]
-        read_only_fields = ["last_login"]
+        read_only_fields = ["last_login", "date_joined"]
+        extra_kwargs = {"is_staff": {"label": "May open Django admin"}}
 
     def validate(self, attrs):
+        request = self.context.get("request")
+        me = request.user if request else None
+        if self.instance is not None and me is not None and self.instance.pk == me.pk:
+            # The Super admin must not lock themselves out.
+            if attrs.get("is_active") is False:
+                raise serializers.ValidationError({"is_active": "You cannot switch off your own login."})
+            if "role" in attrs and (attrs["role"] is None or attrs["role"].code != "SA"):
+                raise serializers.ValidationError({"role": "You cannot remove your own Super admin role."})
+        if attrs.get("role") is None and not self.instance:
+            raise serializers.ValidationError({"role": "Choose a role."})
+        if not self.instance and not attrs.get("org_unit"):
+            raise serializers.ValidationError({"org_unit": "Choose where this user works."})
         instance = User(**{k: v for k, v in attrs.items() if k not in {"password", "approval_rights"}})
         if self.instance:
             for k, v in attrs.items():
@@ -47,6 +62,7 @@ class UserSerializer(serializers.ModelSerializer):
         password = data.pop("password")
         user = User(**data)
         user.set_password(password)
+        _sync_super(user)
         user.save()
         user.approval_rights.set(rights)
         return user
@@ -58,10 +74,23 @@ class UserSerializer(serializers.ModelSerializer):
             setattr(user, k, v)
         if password:
             user.set_password(password)
+        _sync_super(user)
         user.save()
         if rights is not None:
             user.approval_rights.set(rights)
         return user
+
+
+def _sync_super(user):
+    """A user with the Super admin role is a Django superuser; nobody else is."""
+    is_sa = bool(user.role_id and user.role.code == "SA")
+    user.is_superuser = is_sa
+    if is_sa:
+        user.is_staff = True
+
+
+class SetPasswordSerializer(serializers.Serializer):
+    password = serializers.CharField(write_only=True)
 
 
 class UserViewSet(viewsets.ModelViewSet):
@@ -74,6 +103,33 @@ class UserViewSet(viewsets.ModelViewSet):
     http_method_names = ["get", "post", "put", "patch", "head", "options"]
     filterset_fields = ["role", "org_unit", "is_active", "govt_rate_eligible"]
     search_fields = ["username", "first_name", "last_name", "email", "mobile", "employee_id"]
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["get"])
+    def options(self, request):
+        """Choices for the add / edit user form: roles, units, approval types, departments."""
+        return Response({
+            "roles": list(Role.objects.filter(is_active=True).values("id", "code", "name", "level", "description")),
+            "org_units": list(OrgUnit.objects.filter(is_active=True).order_by("level", "name")
+                              .values("id", "code", "name", "level", "path")),
+            "approval_types": list(ApprovalType.objects.filter(is_active=True).values("id", "code", "name")),
+            "departments": list(Department.objects.filter(is_active=True).values("id", "code", "name")),
+        })
+
+    @extend_schema(request=SetPasswordSerializer, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"], serializer_class=SetPasswordSerializer)
+    def set_password(self, request, pk=None):
+        """The Super admin sets a new password for a user (for example when they forget it)."""
+        user = self.get_object()
+        s = SetPasswordSerializer(data=request.data)
+        s.is_valid(raise_exception=True)
+        try:
+            validate_password(s.validated_data["password"], user)
+        except Exception as e:  # Django's ValidationError -> DRF's
+            raise serializers.ValidationError({"password": list(getattr(e, "messages", [str(e)]))})
+        user.set_password(s.validated_data["password"])
+        user.save(update_fields=["password"])
+        return Response({"ok": True})
 
 
 @extend_schema(responses=OpenApiTypes.OBJECT)

@@ -1,7 +1,9 @@
 """
 Load the starting masters and demo users.
 
-    python manage.py seed_demo
+    python manage.py seed_demo                  masters, 49 guest houses and 11 demo users
+    python manage.py seed_demo --no-demo-users  the same without demo users (for a live server;
+                                                then run create_superadmin)
 
 Safe to run more than once: existing rows are updated, not duplicated.
 Demo users all get the password in DEMO_PASSWORD (default "StayHub@2026").
@@ -62,6 +64,10 @@ def js_round(x):
 class Command(BaseCommand):
     help = "Load starting masters (49 KMVN guest houses) and demo users."
 
+    def add_arguments(self, parser):
+        parser.add_argument("--no-demo-users", action="store_true",
+                            help="Load masters and guest houses only, no demo logins (for a live server).")
+
     @transaction.atomic
     def handle(self, *args, **opts):
         self.geography()
@@ -73,7 +79,8 @@ class Command(BaseCommand):
         self.finance()
         self.channels()
         self.system()
-        self.demo_users()
+        if not opts["no_demo_users"]:
+            self.demo_users()
         self.stdout.write(self.style.SUCCESS(
             f"Seed complete: {Property.objects.count()} guest houses, {Room.objects.count()} rooms, "
             f"{User.objects.count()} users."))

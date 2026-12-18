@@ -23,7 +23,7 @@ from rest_framework import serializers, viewsets
 from rest_framework.exceptions import PermissionDenied
 
 from .models import ActiveModel
-from .scoping import scope_queryset
+from .scoping import locked_fields, scope_queryset
 
 AUDIT_FIELDS = ("created_at", "updated_at", "created_by", "updated_by")
 
@@ -41,8 +41,22 @@ class ScopedModelViewSet(viewsets.ModelViewSet):
         if not scope_queryset(model.objects.filter(pk=obj.pk), self.request.user).exists():
             raise PermissionDenied("That record is outside your part of the organisation.")
 
+    def _check_locked_fields(self, serializer):
+        """Refuse changes to fields that need a higher level (model's FIELD_EDIT_LEVELS)."""
+        locked = locked_fields(self.request.user, serializer.Meta.model)
+        instance = serializer.instance
+        changed = [
+            f for f in locked & set(serializer.validated_data)
+            if instance is None or getattr(instance, f) != serializer.validated_data[f]
+        ]
+        if changed:
+            raise PermissionDenied(
+                f"Your level may not change: {', '.join(sorted(changed))}. Ask head office."
+            )
+
     @transaction.atomic
     def perform_create(self, serializer):
+        self._check_locked_fields(serializer)
         user = self.request.user
         extra = {}
         if hasattr(serializer.Meta.model, "created_by"):
@@ -52,13 +66,15 @@ class ScopedModelViewSet(viewsets.ModelViewSet):
 
     @transaction.atomic
     def perform_update(self, serializer):
+        self._check_locked_fields(serializer)
         extra = {"updated_by": self.request.user} if hasattr(serializer.Meta.model, "updated_by") else {}
         obj = serializer.save(**extra)
         self._check_in_scope(obj)
 
 
 def _serializer_for(model):
-    meta = type("Meta", (), {"model": model, "fields": "__all__", "read_only_fields": AUDIT_FIELDS})
+    read_only = AUDIT_FIELDS + tuple(getattr(model, "READ_ONLY_FIELDS", ()))
+    meta = type("Meta", (), {"model": model, "fields": "__all__", "read_only_fields": read_only})
     attrs = {"Meta": meta, "label": serializers.CharField(source="__str__", read_only=True)}
     # For every link to another table, also send its readable name, e.g. "property_name": "TRH Almora".
     for f in model._meta.concrete_fields:
