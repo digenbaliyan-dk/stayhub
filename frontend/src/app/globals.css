@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+/*
+  StayHub colours, taken from the KMVN demo:
+  deep lake blue sidebar, white work area, one bright blue accent, teal for "good".
+  Chart series colours follow a colour-blind-checked order (see components/charts/theme.ts).
+*/
+:root {
+  --bg: #f4f6fa;
+  --card: #ffffff;
+  --ink: #142033;
+  --mute: #5d6b80;
+  --line: #e3e8f0;
+  --side: #0b2545;
+  --side-ink: #c9d6ea;
+  --acc: #1565f5;
+  --acc-soft: #e8f0fe;
+  --ok: #0e9f8e;
+  --ok-soft: #e3f6f3;
+  --warn: #d9822b;
+  --bad: #d64545;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-mute: var(--mute);
+  --color-line: var(--line);
+  --color-side: var(--side);
+  --color-side-ink: var(--side-ink);
+  --color-acc: var(--acc);
+  --color-acc-soft: var(--acc-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.rise { animation: rise .45s cubic-bezier(.2,.7,.2,1) both; }

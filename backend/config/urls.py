@@ -1,0 +1,72 @@
+"""
+StayHub web addresses.
+
+    /admin/                 Django admin: manage every master (role-limited)
+    /api/auth/token/        log in (username + password) -> access and refresh tokens
+    /api/auth/me/           the signed-in user, their level, scope and menu
+    /api/dashboard/summary/ KPI tiles and charts
+    /api/masters/           catalogue of all master endpoints
+    /api/masters/<app>/<model>/   one endpoint per master
+    /api/users/             user management (Super admin only)
+    /api/docs/              interactive API documentation (Swagger)
+"""
+
+from django.conf import settings
+from django.conf.urls.static import static
+from django.contrib import admin
+from django.urls import include, path
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+from rest_framework.routers import DefaultRouter
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
+from apps.core.api import register_app_masters
+from apps.core.dashboard import dashboard_summary
+from apps.core.scoping import can_view
+from apps.users.api import UserViewSet, me
+
+admin.site.site_header = "StayHub administration"
+admin.site.site_title = "StayHub"
+admin.site.index_title = "Masters and settings"
+
+router = DefaultRouter()
+router.register("users", UserViewSet, basename="users")
+
+CATALOGUE = []
+for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",
+              "system_settings"]:
+    CATALOGUE += register_app_masters(router, label)
+
+
+@extend_schema(responses=OpenApiTypes.OBJECT)
+@api_view(["GET"])
+def masters_catalogue(request):
+    """Every master the user may at least view, grouped by category."""
+    return Response([m for m in CATALOGUE if can_view(request.user, m["module"])])
+
+
+@extend_schema(responses=OpenApiTypes.OBJECT)
+@api_view(["GET"])
+def health(request):
+    return Response({"status": "ok"})
+
+
+dashboard_summary.cls.module = "DASHBOARD"
+health.cls.permission_classes = []
+health.cls.authentication_classes = []
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/health/", health),
+    path("api/auth/token/", TokenObtainPairView.as_view(), name="token"),
+    path("api/auth/token/refresh/", TokenRefreshView.as_view(), name="token-refresh"),
+    path("api/auth/me/", me),
+    path("api/dashboard/summary/", dashboard_summary),
+    path("api/masters/", masters_catalogue),
+    path("api/", include(router.urls)),
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
+] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

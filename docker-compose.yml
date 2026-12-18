@@ -1,0 +1,50 @@
+# Runs StayHub with PostgreSQL in containers. For servers or later use.
+# On a laptop you do not need this: see README "Run it on your computer".
+#
+#   docker compose up --build
+#   docker compose exec backend python manage.py seed_demo
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: stayhub
+      POSTGRES_USER: stayhub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stayhub}
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stayhub"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgres://stayhub:${POSTGRES_PASSWORD:-stayhub}@db:5432/stayhub
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-False}
+      DJANGO_SECURE_COOKIES: ${DJANGO_SECURE_COOKIES:-False}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      - media:/app/media
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+    depends_on:
+      - backend
+    ports:
+      - "3000:3000"
+
+volumes:
+  dbdata:
+  media:

@@ -1,0 +1,4 @@
+# Extra packages for servers: PostgreSQL driver and a production web server.
+-r requirements.txt
+psycopg[binary]==3.3.10
+gunicorn==27.0.1
