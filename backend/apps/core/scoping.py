@@ -84,6 +84,8 @@ def can_view(user, module: str) -> bool:
 def can_edit_model(user, model) -> bool:
     if is_super(user):
         return True
+    if getattr(model, "SUPER_ONLY", False):  # e.g. govt room quotas: only the Super admin sets them
+        return False
     module = getattr(model, "MODULE", "MASTERS")
     edit_level = getattr(model, "EDIT_LEVEL", 1)
     return module_access(user, module) == FULL and user_level(user) <= edit_level

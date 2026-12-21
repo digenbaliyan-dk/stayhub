@@ -15,6 +15,9 @@ Bookings API.
     POST  /api/bookings/<id>/check_out/      settle and check out (front desk)
     POST  /api/bookings/<id>/no_show/        mark a guest who never came
     POST  /api/bookings/<id>/payments/       record a payment
+    GET   /api/bookings/calendar/            ?property=&start=&days= room-by-night grid (see calendar.py)
+    GET   /api/govt-quotas/                  govt room quotas in the user's scope (?property=)
+    POST  /api/govt-quotas/                  add a quota (Super admin only); PATCH /api/govt-quotas/<id>/ to change
     GET   /api/approvals/                    approval requests in the user's scope (?status=PENDING)
     POST  /api/approvals/<id>/decide/        {"decision": "approve" | "reject", "note": "..."}
 """
@@ -33,6 +36,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.core.api import ScopedModelViewSet
 from apps.core.permissions import ModulePermission
 from apps.core.scoping import FULL, can_edit_model, is_super, module_access, scope_queryset
 from apps.channels.models import BookingSource
@@ -40,11 +44,12 @@ from apps.finance.models import PaymentMode
 from apps.geography.models import IdProofType
 from apps.guests.models import Account, GovtGrade, GuestCategory
 from apps.org.models import Property
-from apps.rooms.models import Room, RoomCategory, RoomStatus
+from apps.rooms.models import PropertyRoomCategory, Room, RoomCategory, RoomStatus
 from apps.tariffs.models import CancellationReason, DiscountType, MealPlan
 
 from . import services as S
-from .models import ApprovalRequest, Booking, BookingRoom, Guest, Payment
+from .calendar import room_calendar
+from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota, Guest, Payment
 
 ACTIVE = {"is_active": True}
 
@@ -364,9 +369,10 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
             raise ValidationError({"detail": "Give property, check_in and check_out (YYYY-MM-DD)."})
         if co <= ci:
             raise ValidationError({"check_out": "Check-out must be after check-in."})
-        cat = GuestCategory.objects.filter(pk=p.get("guest_category")).first() \
+        gc = p.get("guest_category") or ""
+        cat = (GuestCategory.objects.filter(pk=gc).first() if gc.isdigit() else None) \
             or GuestCategory.objects.filter(tariff_basis="public").first()
-        free = S.availability(prop, ci, co)
+        free = S.availability(prop, ci, co, govt=S.is_govt_rate(S.rate_type_for(cat)))
         out = []
         for row in sorted(free.values(), key=lambda r: r["room_category"]):
             q = S.price(prop, ci, co, {row["room_category"]: 1}, cat, adults=1)
@@ -377,13 +383,30 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         return Response({"property": prop.id, "check_in": ci, "check_out": co, "nights": (co - ci).days,
                          "rate_type": S.rate_type_for(cat), "room_types": out})
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["get"])
+    def calendar(self, request):
+        p = request.query_params
+        try:
+            prop = scope_queryset(Property.objects.filter(is_active=True), request.user).get(pk=p.get("property"))
+            start = serializers.DateField().to_internal_value(p.get("start")) if p.get("start") \
+                else timezone.localdate()
+            days = int(p.get("days") or 14)
+        except (Property.DoesNotExist, ValueError, serializers.ValidationError):
+            raise ValidationError({"detail": "Give a guest house in your part of the organisation (property), "
+                                             "and optionally start (YYYY-MM-DD) and days."})
+        data = room_calendar(prop, start, days)
+        data["can_book"] = can_edit_model(request.user, Booking)
+        return Response(data)
+
     @extend_schema(request=StayIn, responses=OpenApiTypes.OBJECT)
     @action(detail=False, methods=["post"])
     def quote(self, request):
         s = StayIn(data=request.data, context={"request": request})
         s.is_valid(raise_exception=True)
         d = s.validated_data
-        problems = S.check_stay(d["property"], d["check_in"], d["check_out"], d["room_map"], d.get("govt_grade"))
+        problems = S.check_stay(d["property"], d["check_in"], d["check_out"], d["room_map"], d.get("govt_grade"),
+                                rate_type=S.rate_type_for(d["guest_category"], d.get("govt_grade")))
         q = S.price(d["property"], d["check_in"], d["check_out"], d["room_map"], d["guest_category"], d["adults"],
                     d["children"], d.get("meal_plan"), d["discount_percent"], d.get("govt_grade"))
         needed = S.approvals_needed(request.user, q.rate_type, d["discount_percent"], d.get("discount_type"),
@@ -400,7 +423,8 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         user = request.user
         prop = d["property"]
         _lock_property(prop.id)
-        _errors(S.check_stay(prop, d["check_in"], d["check_out"], d["room_map"], d.get("govt_grade")))
+        _errors(S.check_stay(prop, d["check_in"], d["check_out"], d["room_map"], d.get("govt_grade"),
+                             rate_type=S.rate_type_for(d["guest_category"], d.get("govt_grade"))))
         q = S.price(prop, d["check_in"], d["check_out"], d["room_map"], d["guest_category"], d["adults"],
                     d["children"], d.get("meal_plan"), d["discount_percent"], d.get("govt_grade"))
         _errors(q.errors)
@@ -457,7 +481,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         stay_changed = ci != b.check_in or co != b.check_out or "rooms" in d or "adults" in d or \
             "children" in d or "meal_plan" in d
         if stay_changed:
-            _errors(S.check_stay(b.property, ci, co, rooms, b.govt_grade, exclude_booking=b,
+            _errors(S.check_stay(b.property, ci, co, rooms, b.govt_grade, exclude_booking=b, rate_type=b.rate_type,
                                  allow_past=ci == b.check_in))
             q = S.price(b.property, ci, co, rooms, b.guest_category, d.get("adults", b.adults),
                         d.get("children", b.children), d.get("meal_plan", b.meal_plan), b.discount_percent,
@@ -704,3 +728,40 @@ class ApprovalViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         else:
             S.after_decision(b)
         return Response(approval_row(a, user))
+
+
+class GovtQuotaSerializer(serializers.ModelSerializer):
+    property_name = serializers.CharField(source="property.short_name", read_only=True)
+    room_category_name = serializers.CharField(source="room_category.short_name", read_only=True)
+    rooms_total = serializers.SerializerMethodField()
+
+    class Meta:
+        model = GovtQuota
+        fields = ["id", "property", "property_name", "room_category", "room_category_name", "rooms", "rooms_total",
+                  "release_days", "valid_from", "valid_to", "note", "is_active", "updated_at"]
+
+    def get_rooms_total(self, q):
+        return (PropertyRoomCategory.objects.filter(property_id=q.property_id, room_category_id=q.room_category_id)
+                .values_list("count", flat=True).first() or 0)
+
+    def validate(self, attrs):
+        from django.core.exceptions import ValidationError as DjangoError
+
+        obj = GovtQuota(**{**({f: getattr(self.instance, f) for f in self.Meta.fields
+                               if f not in ("id", "property_name", "room_category_name", "rooms_total", "updated_at")}
+                              if self.instance else {}), **attrs})
+        obj.pk = self.instance.pk if self.instance else None
+        try:
+            obj.clean()
+        except DjangoError as e:
+            raise serializers.ValidationError(e.message_dict)
+        return attrs
+
+
+class GovtQuotaViewSet(ScopedModelViewSet):
+    """Govt room quotas. Everyone with bookings access sees them for their guest houses; only the Super admin edits."""
+
+    queryset = GovtQuota.objects.select_related("property", "room_category")
+    serializer_class = GovtQuotaSerializer
+    permission_classes = [ModulePermission]
+    filterset_fields = ["property", "room_category", "is_active"]

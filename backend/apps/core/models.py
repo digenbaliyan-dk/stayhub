@@ -15,6 +15,8 @@ Each master class also says two things about itself:
   model to the org unit's ``path`` field, for example
   ``"property__org_unit__path"``. Users only see rows inside their own part of
   the hierarchy. ``None`` means the master is global and everyone may read it.
+* ``SUPER_ONLY = True``: only the Super admin may add or change rows, whatever
+  the role rights say (used for govt room quotas).
 """
 
 from django.conf import settings

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronRight, Plus, Search } from "lucide-react";
+import { CalendarDays, ChevronRight, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -64,6 +64,9 @@ export default function BookingsPage() {
               {opts.data?.properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </Select>
           )}
+          <Link href={`/bookings/calendar${prop ? `?property=${prop}` : ""}`}>
+            <Button variant="outline"><CalendarDays className="h-4 w-4" /> Room calendar</Button>
+          </Link>
           {canBook && (
             <Link href="/bookings/new">
               <Button><Plus className="h-4 w-4" /> New booking</Button>

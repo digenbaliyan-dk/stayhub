@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
-from apps.bookings.models import ApprovalRequest, Booking, BookingRoom, Guest, Payment
+from apps.bookings.models import ApprovalRequest, Booking, BookingRoom, GovtQuota, Guest, Payment
 from apps.bookings.services import availability
 from apps.channels.models import BookingSource
 from apps.finance.models import PaymentMode
@@ -54,7 +54,10 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **o):
-        if o["if_empty"] and (Booking.objects.exists() or not User.objects.filter(username="fd.sukhatal").exists()):
+        demo = User.objects.filter(username="fd.sukhatal").exists()
+        if o["if_empty"] and (Booking.objects.exists() or not demo):
+            if demo:
+                self._demo_quota()  # demo computers set up before quotas existed get one too
             return
         if o["reset"]:
             Payment.objects.all().delete()
@@ -189,8 +192,23 @@ class Command(BaseCommand):
         Room.objects.filter(pk__in=occupied).update(status=st_occ)
 
         self._waiting_for_approval(today, guests, rnd)
+        self._demo_quota()
         self.stdout.write(self.style.SUCCESS(
             f"Demo bookings loaded: {Booking.objects.count()} bookings, {BookingRoom.objects.count()} room lines."))
+
+    def _demo_quota(self):
+        """Keep 2 rooms of TRH Sukhatal's best room type for govt bookings, so the calendar shows a quota."""
+        if GovtQuota.objects.exists():
+            return
+        prop = Property.objects.filter(org_unit__code="TRH-sukhatal").first()
+        prc = PropertyRoomCategory.objects.filter(property=prop, is_active=True, count__gte=3,
+                                                  room_category__sold_per_bed=False) \
+            .select_related("room_category").order_by("room_category__display_order").first() if prop else None
+        if prc is None:
+            return
+        GovtQuota.objects.create(property=prop, room_category=prc.room_category, rooms=2, release_days=2,
+                                 note="Demo: kept for govt officers on duty")
+        self.stdout.write(f"Demo govt quota: 2 {prc.room_category.short_name} rooms at {prop.name}.")
 
     def _waiting_for_approval(self, today, guests, rnd):
         """A few bookings at TRH Sukhatal that wait for head office, so the Approvals screen has work."""

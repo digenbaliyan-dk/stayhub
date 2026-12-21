@@ -10,6 +10,8 @@ StayHub web addresses.
     /api/properties/        guest houses: list, detail, add a guest house, add rooms
     /api/users/             user management (Super admin only)
     /api/bookings/          bookings: availability, quote, create, modify, cancel, check-in, check-out
+    /api/bookings/calendar/ room calendar: rooms by night for one guest house
+    /api/govt-quotas/       rooms kept for govt bookings (Super admin sets them)
     /api/approvals/         govt rate, discount and refund requests waiting for a decision
     /api/docs/              interactive API documentation (Swagger)
 """
@@ -26,7 +28,7 @@ from rest_framework.response import Response
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from apps.bookings.api import ApprovalViewSet, BookingViewSet
+from apps.bookings.api import ApprovalViewSet, BookingViewSet, GovtQuotaViewSet
 from apps.core.api import register_app_masters
 from apps.core.dashboard import dashboard_summary
 from apps.core.scoping import can_view
@@ -42,6 +44,7 @@ router.register("users", UserViewSet, basename="users")
 router.register("properties", PropertyViewSet, basename="properties")
 router.register("bookings", BookingViewSet, basename="bookings")
 router.register("approvals", ApprovalViewSet, basename="approvals")
+router.register("govt-quotas", GovtQuotaViewSet, basename="govt-quotas")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",
