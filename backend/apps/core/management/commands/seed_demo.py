@@ -25,7 +25,7 @@ from apps.finance.models import (ChargeHead, InvoiceSeries, LedgerMapping, Payme
                                  SacCode, TaxRule)
 from apps.geography.models import (Country, District, IdProofType, Language, Nationality, PurposeOfVisit, Salutation,
                                    State)
-from apps.guests.models import AccountType, GovtGrade, GuestBlockReason, GuestCategory, ProtocolLevel
+from apps.guests.models import Account, AccountType, GovtGrade, GuestBlockReason, GuestCategory, ProtocolLevel
 from apps.org.models import Cluster, Department, FinancialYear, OrgLevel, OrgUnit, Property
 from apps.rooms.models import (Amenity, BedType, HousekeepingTaskType, OutOfOrderReason, PropertyRoomCategory, Room,
                                RoomCategory, RoomStatus)
@@ -237,6 +237,13 @@ class Command(BaseCommand):
                        approver_role=self.roles["PC"])
             g.allowed_room_categories.set([self.cats[c] for c in cats])
         codes(AccountType, [("GOVT", "Government"), ("CORP", "Corporate"), ("AGENT", "Travel agent")])
+        govt = AccountType.objects.get(code="GOVT")
+        # Sample departments that can be billed (bill-to at check-out). Replace with the real list.
+        for code, name, grade in [("DEPT-TOURISM", "Tourism Department, Uttarakhand", "G-A"),
+                                  ("DEPT-PWD", "Public Works Department", "G-B"),
+                                  ("DEPT-DM-NTL", "District Administration, Nainital", "G-B")]:
+            upsert(Account, {"code": code}, name=name, type=govt, govt_grade=GovtGrade.objects.get(code=grade),
+                   payment_terms_days=30)
         codes(GuestBlockReason, [("NONPAY", "Non-payment"), ("MISCONDUCT", "Misconduct"), ("FRAUD", "Fraud")])
 
     # 6 ---------------------------------------------------------------

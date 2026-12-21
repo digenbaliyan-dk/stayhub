@@ -11,8 +11,6 @@ import { useAuth } from "@/lib/auth";
 
 // What each screen will do, from the build plan. Shown until the screen is built.
 const PLANNED: Record<string, string[]> = {
-  "/approvals": ["Refunds, discounts, rate changes and govt allotments waiting for you", "Limits per role from the Approval limit master"],
-  "/bookings": ["Booking register across your scope", "OTA, website, walk-in and govt bookings in one list", "Room availability calendar"],
   "/corporate": ["Govt requisitions and allotment letters", "Department and company accounts with credit limits"],
   "/front-desk": ["Arrivals, check-in with ID proof, room grid", "Folio, GST invoice and payments"],
   "/housekeeping": ["Room status board", "Cleaning tasks by type and attendant"],

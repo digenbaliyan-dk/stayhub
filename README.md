@@ -23,9 +23,11 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Excel import** | Brings old guest house data in from an Excel sheet (`import_excel`). |
 | **Guest house and room screens** | Open any guest house to edit its details and rooms, add a run of rooms (e.g. 201 to 210), or switch a room off. Head office adds new guest houses. Room counts per type always match the real rooms. |
 | **User setup** | The Super admin adds users, picks their role and where they work, gives govt-rate eligibility and approval rights, and resets passwords, all from the Users & rights screen. |
-| **Tests** | 21 automatic checks that the access rules and these screens work (`python manage.py test`). |
+| **Bookings** | Make, change and cancel bookings with live room availability, public / govt / complimentary rates from the rate card, GST, meals and discounts. Govt rates and big discounts wait for approval. Check-in gives real rooms; check-out settles the bill. |
+| **Approvals** | Govt rate, discount and refund requests go to whoever the Super admin allowed, within the role's limits. |
+| **Tests** | 33 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
-The dashboard's occupancy and revenue numbers are **sample figures** until the Bookings module is built. Guest houses, rooms and rates are real data from the masters.
+The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
 ---
 
@@ -87,6 +89,9 @@ These are for trying the system. Before real use, the Super admin changes their 
 * Sign in as `ho.admin`, then as `pm.sukhatal`: the dashboard, the menu and the Properties list change with the level.
 * Sign in as `ho.admin`, open **Properties**, click *TRH Sukhatal*, then **Add rooms**. Then sign in as `pm.sukhatal`: the same page lets them edit phone, email and timings, but the name, cluster and GSTIN show a padlock (head office only).
 * Sign in as `superadmin`, open **Users & rights**, click **Add user**. Choose the role first; the *Works in* list then shows only units that fit that role.
+* Sign in as `fd.sukhatal`, open **Bookings**, click **New booking**, add a Deluxe room and a guest, and confirm. Then try *Govt on duty* as the guest category: the booking waits for approval because front desk staff are not govt-rate eligible.
+* Sign in as `protocol`, open **Approvals** and approve it. Sign in as `fd.sukhatal` again: it is confirmed.
+* On a booking for today, click **Check in** (enter an ID number), then **Check out** and take the payment. The room turns *Vacant dirty* for housekeeping.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -100,6 +105,7 @@ python -m venv .venv
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py seed_demo
+python manage.py seed_bookings
 python manage.py runserver
 ```
 
@@ -208,12 +214,32 @@ Hosting (govt server or cloud) is not decided yet, so nothing here is tied to on
 
 Set `DJANGO_DEBUG=False` and a long `DJANGO_SECRET_KEY` on any server.
 
+## Bookings and approvals
+
+![New booking](docs/screenshots/11-new-booking.png)
+
+* **Bookings** shows every booking in your scope. The buttons along the top filter to *Arrivals today*, *In house*, *Departures today*, *Upcoming* and *Waiting for approval*.
+* **New booking:** choose guest house, dates and guest category. Each room type shows how many are free on *every* night of the stay and its rate for that guest category. The price box adds discount, extra adults, meals and GST (5% up to Rs 7,500 a night, 18% above, from the Tax rule master) and says whether the booking is confirmed straight away or will wait for approval.
+* **Rates:** the rate card row for the guest category is used (a season row wins on the nights it covers). *Govt private visit* and *Retired govt* use the govt row when they have none of their own. A complimentary govt grade makes the stay free. A govt grade also limits room types, nights and rooms.
+* **When a booking waits for approval** (its rooms are held meanwhile):
+  * a govt or complimentary rate booked by someone the Super admin has not made govt-rate eligible. Approved by users with the *Govt allotment* right or a role with a govt allotment limit (Protocol cell, State reservations, Head office admin);
+  * a discount above the booker's limit in the *Approval limit* master (Property manager 10%, Cluster manager 20%, Head office 40%; front desk 0%), or a discount type marked *needs approval*. Approved by someone whose limit covers it;
+  * a refund on cancellation above the canceller's refund limit (Property manager Rs 5,000, Cluster manager Rs 25,000).
+  * Nobody approves their own request, and approvers only see guest houses in their scope. Rejecting needs a note; a rejected booking frees its rooms.
+* **Change** recalculates availability and price for new dates, rooms or guests. **Cancel** works out the refund from the cancellation policy slabs. **No-show** is for a confirmed guest whose day has passed.
+* **Check in / check out** need *Front desk* access (the reservation centre can book but not check in). Check-in asks for ID proof when the guest category needs it and gives a clean vacant room (or the one you pick). Check-out takes the balance, unless the bill goes to a department account.
+
+![Checked-in booking](docs/screenshots/12-booking-checked-in.png)
+![Approvals](docs/screenshots/13-approvals.png)
+
+Bookings show in Django admin read-only; they are changed only on the dashboard so the rules above always apply.
+
 ---
 
 ## Next phases
 
-1. **Bookings and availability**: booking register, room calendar, govt requisitions and allotment.
-2. **Front desk and billing**: check-in with ID proof, folio, GST invoice, payments (central or per-guest-house gateway).
+1. **Bookings follow-ups**: room calendar (tape chart), govt quota rules, allotment letter and SMS on booking.
+2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
 3. **Housekeeping and night audit.**
 4. **Rates and OTA channel manager.**
 5. **Reports and accounting exports** to Tally and the state accounts system.
@@ -228,7 +254,8 @@ Set `DJANGO_DEBUG=False` and a long `DJANGO_SECRET_KEY` on any server.
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
 | "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
-| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate` and `python manage.py seed_demo`. |
+| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo` and `python manage.py seed_bookings`. |
+| Dashboard shows 0% occupancy | No bookings yet. On a demo computer run `python manage.py seed_bookings` (start-backend.bat does this once by itself). Never on the live server. |
 | Port 8000 or 3000 already in use | Close the other program, or restart the computer. |
 
 ## Running the checks
