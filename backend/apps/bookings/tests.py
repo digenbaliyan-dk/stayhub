@@ -183,3 +183,100 @@ class DashboardFromBookingsTest(SeededTestCase):
         self.assertLessEqual(k["occupancy_tonight"], 100)
         self.assertEqual(k["pending_approvals"], ApprovalRequest.objects.filter(status="PENDING").count())
         self.assertEqual(sum(c["value"] for c in r.data["channel_mix"]) > 0, True)
+
+
+class GovtQuotaTest(BookingTestCase):
+    """Rooms kept for govt bookings: set by the Super admin, closed to public bookings, released near the date."""
+
+    def quota(self, cat, rooms, release_days=2, client=None):
+        r = (client or self.client_for("superadmin")).post("/api/govt-quotas/", {
+            "property": self.prop.id, "room_category": cat["room_category"], "rooms": rooms,
+            "release_days": release_days}, format="json")
+        return r
+
+    def test_only_super_admin_sets_quotas(self):
+        cat = self.cat(self.today + timedelta(days=10))
+        for who in ("ho.admin", "state.reservations", "pm.sukhatal", "fd.sukhatal"):
+            self.assertEqual(self.quota(cat, 1, client=self.client_for(who)).status_code, 403, who)
+        r = self.quota(cat, cat["total"] + 1)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("only", str(r.data["rooms"]))
+        r = self.quota(cat, 1)
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(self.quota(cat, 1).status_code, 400)  # a second quota for the same dates
+        # Front desk may see the quota of their own guest house, not another cluster's.
+        self.assertEqual(self.fd.get(f"/api/govt-quotas/?property={self.prop.id}").data["count"], 1)
+        self.assertEqual(self.client_for("clm.almora").get("/api/govt-quotas/").data["count"], 0)
+        # ...and may not change it.
+        self.assertEqual(self.fd.patch(f"/api/govt-quotas/{r.data['id']}/", {"rooms": 0}, format="json")
+                         .status_code, 403)
+
+    def test_public_cannot_take_quota_rooms_but_govt_can(self):
+        start = self.today + timedelta(days=20)
+        cat = self.cat(start)
+        free = cat["free"]
+        self.assertGreaterEqual(free, 2)
+        self.assertEqual(self.quota(cat, 2).status_code, 201)
+        self.assertEqual(self.cat(start)["free"], free - 2)
+        # Public guests can fill everything except the 2 quota rooms...
+        self.book(start=start, qty=free - 2, cat=cat)
+        r = self.fd.post("/api/bookings/", self.body(start=start, cat=cat), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("kept for govt", str(r.data["rooms"]))
+        # ...a govt booking still gets one.
+        sr = self.client_for("state.reservations")
+        b = self.book(client=sr, start=start, cat=cat, category="GOVT_DUTY", source="GOVT", requisition_ref="L/9")
+        self.assertEqual(b["status"], "CONFIRMED")
+        govt = self.fd.get(f"/api/bookings/availability/?property={self.prop.id}&check_in={start}"
+                           f"&check_out={start + timedelta(days=2)}"
+                           f"&guest_category={self.code['guest_categories']['GOVT_DUTY']}").data
+        self.assertEqual(next(t for t in govt["room_types"] if t["room_category"] == cat["room_category"])["free"], 1)
+
+    def test_quota_is_released_close_to_the_date(self):
+        start = self.today + timedelta(days=1)
+        cat = self.cat(start, nights=1)
+        free = cat["free"]
+        self.assertEqual(self.quota(cat, 1, release_days=3).status_code, 201)
+        self.assertEqual(self.cat(start, nights=1)["free"], free)  # tomorrow is inside the release window
+        far = self.today + timedelta(days=40)
+        r = self.fd.get(f"/api/bookings/availability/?property={self.prop.id}&check_in={far}"
+                        f"&check_out={far + timedelta(days=1)}").data
+        row = next(t for t in r["room_types"] if t["room_category"] == cat["room_category"])
+        self.assertEqual(row["kept_for_govt"], 1)  # 40 days ahead the quota room is still kept
+
+
+class RoomCalendarTest(BookingTestCase):
+    def test_calendar_shows_bookings_quota_and_scope(self):
+        start = self.today + timedelta(days=2)
+        b = self.book(start=start, nights=3)
+        r = self.fd.get(f"/api/bookings/calendar/?property={self.prop.id}&start={self.today}&days=7")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(len(r.data["days"]), 7)
+        self.assertTrue(r.data["days"][0]["is_today"])
+        self.assertTrue(r.data["can_book"])
+        bars = [bar for c in r.data["categories"] for row in c["rows"] for lane in row["lanes"] for bar in lane]
+        mine = next(bar for bar in bars if bar["booking"] == b["id"])
+        self.assertEqual((mine["start"], mine["span"], mine["state"]), (2, 3, "booked"))
+        # Every room of the guest house has a row.
+        rows = sum(1 for c in r.data["categories"] for row in c["rows"] if row["kind"] == "room")
+        self.assertEqual(rows, Room.objects.filter(property=self.prop, is_active=True).count())
+        # Out of scope and bad input.
+        self.assertEqual(self.client_for("clm.almora").get(
+            f"/api/bookings/calendar/?property={self.prop.id}").status_code, 400)
+        self.assertEqual(self.client_for("hk.sukhatal").get(
+            f"/api/bookings/calendar/?property={self.prop.id}").status_code, 403)
+        self.assertFalse(self.client_for("accounts").get(
+            f"/api/bookings/calendar/?property={self.prop.id}").data["can_book"])
+
+    def test_calendar_quota_row(self):
+        start = self.today + timedelta(days=10)
+        cat = self.cat(start)
+        self.client_for("superadmin").post("/api/govt-quotas/", {
+            "property": self.prop.id, "room_category": cat["room_category"], "rooms": 1, "release_days": 2},
+            format="json")
+        r = self.fd.get(f"/api/bookings/calendar/?property={self.prop.id}&start={self.today}&days=14").data
+        c = next(c for c in r["categories"] if c["room_category"] == cat["room_category"])
+        self.assertEqual(c["govt_quota"], 1)
+        self.assertEqual(c["quota"][0], 0)  # today: released
+        self.assertEqual(c["quota"][10], 1)
+        self.assertEqual(c["free_govt"][10] - c["free"][10], 1)

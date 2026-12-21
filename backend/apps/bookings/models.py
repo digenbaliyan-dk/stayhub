@@ -19,13 +19,14 @@ from __future__ import annotations
 
 import builtins
 
+from datetime import date
 from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
 from django.db.models import Sum
 
-from apps.core.models import AuditModel, Level
+from apps.core.models import ActiveModel, AuditModel, Level
 
 
 class Guest(AuditModel):
@@ -208,3 +209,61 @@ class Payment(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} {self.amount} for {self.booking}"
+
+
+class GovtQuota(ActiveModel):
+    """
+    Rooms of one type at one guest house kept back for govt bookings. Set by the Super admin.
+
+    Public, OTA and other non-govt bookings cannot take these rooms. A govt (or
+    complimentary) booking uses the quota first, then any other free room. So that
+    rooms do not stand empty, quota rooms nobody has claimed go on general sale
+    ``release_days`` before the night (0 = never released). ``valid_from`` /
+    ``valid_to`` limit the quota to a period, e.g. a session of the legislature.
+    """
+
+    property = models.ForeignKey("org.Property", on_delete=models.PROTECT, related_name="govt_quotas")
+    room_category = models.ForeignKey("rooms.RoomCategory", on_delete=models.PROTECT)
+    rooms = models.PositiveSmallIntegerField(help_text="Rooms (beds for a dormitory) kept for govt bookings.")
+    release_days = models.PositiveSmallIntegerField(
+        default=2, help_text="Unclaimed quota rooms go on general sale this many days before the night. 0 = never.")
+    note = models.CharField(max_length=200, blank=True, help_text="Why, e.g. order number of the department.")
+
+    EDIT_LEVEL = Level.STATE_HQ
+    SUPER_ONLY = True
+    SCOPE_PATH = "property__org_unit__path"
+    MODULE = "BOOKINGS"
+
+    class Meta:
+        ordering = ["property__name", "room_category__display_order", "valid_from"]
+        verbose_name = "govt room quota"
+
+    def __str__(self):
+        return f"{self.property.short_name}: {self.rooms} {self.room_category.short_name} for govt"
+
+    def covers(self, night) -> bool:
+        return (self.valid_from is None or self.valid_from <= night) and (self.valid_to is None or night <= self.valid_to)
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if self.valid_from and self.valid_to and self.valid_to < self.valid_from:
+            raise ValidationError({"valid_to": "The end date is before the start date."})
+        if self.property_id and self.room_category_id:
+            from apps.rooms.models import PropertyRoomCategory
+
+            have = (PropertyRoomCategory.objects.filter(property_id=self.property_id, room_category_id=self.room_category_id)
+                    .values_list("count", flat=True).first() or 0)
+            if self.rooms > have:
+                raise ValidationError({"rooms": f"This guest house has only {have} of this room type."})
+            clash = GovtQuota.objects.filter(property_id=self.property_id, room_category_id=self.room_category_id,
+                                             is_active=True).exclude(pk=self.pk)
+            if self.is_active and any(_overlap(self, q) for q in clash):
+                raise ValidationError({"valid_from": "Another quota for this room type covers some of these dates. "
+                                                     "Change that one instead."})
+
+
+def _overlap(a, b) -> bool:
+    lo = max(a.valid_from or date.min, b.valid_from or date.min)
+    hi = min(a.valid_to or date.max, b.valid_to or date.max)
+    return lo <= hi

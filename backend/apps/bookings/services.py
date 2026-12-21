@@ -21,7 +21,7 @@ from apps.rooms.models import PropertyRoomCategory, RoomCategory
 from apps.tariffs.models import BookingRule, CancellationPolicy, ExtraBedPolicy, Tariff
 from apps.users.models import ApprovalLimit, ApprovalType
 
-from .models import ApprovalRequest, Booking, BookingRoom
+from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota
 
 ZERO = Decimal(0)
 
@@ -36,36 +36,85 @@ def nights_between(check_in: date, check_out: date) -> list[date]:
 
 # Availability --------------------------------------------------------------------------------
 
-def availability(prop, check_in: date, check_out: date, exclude_booking=None) -> dict[int, dict]:
+GOVT_RATES = ("govt", "free")
+
+
+def is_govt_rate(rate_type: str) -> bool:
+    return rate_type in GOVT_RATES
+
+
+def quota_rooms(quotas, night: date, today: date) -> int:
+    """Rooms kept for govt on ``night`` by these quota rows, unless the release window has started."""
+    n = 0
+    for q in quotas:
+        if q.covers(night) and not (q.release_days and (night - today).days < q.release_days):
+            n = max(n, q.rooms)
+    return n
+
+
+def night_counts(prop, start: date, end: date, exclude_booking=None) -> tuple[dict, dict]:
+    """Rooms held per category per night, all bookings and govt-rate bookings: ({cat: {night: n}}, same for govt)."""
+    lines = BookingRoom.objects.filter(
+        booking__property=prop, booking__status__in=Booking.HOLDING,
+        booking__check_in__lt=end, booking__check_out__gt=start,
+    )
+    if exclude_booking is not None:
+        lines = lines.exclude(booking=exclude_booking)
+    held: dict[int, dict[date, int]] = defaultdict(lambda: defaultdict(int))
+    govt: dict[int, dict[date, int]] = defaultdict(lambda: defaultdict(int))
+    for row in lines.values("room_category", "booking__check_in", "booking__check_out", "booking__rate_type") \
+            .annotate(n=Count("id")):
+        for d in nights_between(max(row["booking__check_in"], start), min(row["booking__check_out"], end)):
+            held[row["room_category"]][d] += row["n"]
+            if is_govt_rate(row["booking__rate_type"]):
+                govt[row["room_category"]][d] += row["n"]
+    return held, govt
+
+
+def active_quotas(prop) -> dict[int, list]:
+    out: dict[int, list] = defaultdict(list)
+    for q in GovtQuota.objects.filter(property=prop, is_active=True):
+        out[q.room_category_id].append(q)
+    return out
+
+
+def availability(prop, check_in: date, check_out: date, exclude_booking=None, govt: bool = False,
+                 today=None) -> dict[int, dict]:
     """
     Free rooms (beds for a dormitory) per room category for the stay.
 
     ``free`` is the lowest number free on any night of the stay, because a guest
     needs the same room type every night. Bookings waiting for approval hold rooms too.
+
+    Govt room quotas: on each night, quota rooms not yet taken by govt bookings are
+    kept back from everyone else (``govt=False``). A govt booking (``govt=True``)
+    may use them, and any other free room. ``kept_for_govt`` says how many rooms a
+    non-govt booker cannot have on the busiest night because of the quota.
     """
+    today = today or timezone.localdate()
     inventory = {
         p.room_category_id: p for p in PropertyRoomCategory.objects.filter(property=prop, is_active=True, count__gt=0)
         .select_related("room_category")
     }
-    lines = BookingRoom.objects.filter(
-        booking__property=prop, booking__status__in=Booking.HOLDING,
-        booking__check_in__lt=check_out, booking__check_out__gt=check_in,
-    )
-    if exclude_booking is not None:
-        lines = lines.exclude(booking=exclude_booking)
-    per_night: dict[int, dict[date, int]] = defaultdict(lambda: defaultdict(int))
-    for row in lines.values("room_category", "booking__check_in", "booking__check_out").annotate(n=Count("id")):
-        start = max(row["booking__check_in"], check_in)
-        end = min(row["booking__check_out"], check_out)
-        for d in nights_between(start, end):
-            per_night[row["room_category"]][d] += row["n"]
+    held, govt_held = night_counts(prop, check_in, check_out, exclude_booking)
+    quotas = active_quotas(prop)
     out = {}
     for cat_id, prc in inventory.items():
-        busiest = max(per_night[cat_id].values(), default=0)
+        free_all = free_public = prc.count
+        kept = 0
+        for d in nights_between(check_in, check_out):
+            left = prc.count - held[cat_id][d]
+            reserve = max(0, quota_rooms(quotas[cat_id], d, today) - govt_held[cat_id][d])
+            free_all = min(free_all, left)
+            if left - reserve < free_public:
+                free_public, kept = left - reserve, min(reserve, max(0, left))
+        free_all, free_public = max(0, free_all), max(0, free_public)
         out[cat_id] = {"room_category": cat_id, "code": prc.room_category.code,
                        "name": prc.room_category.name, "short_name": prc.room_category.short_name,
                        "sold_per_bed": prc.room_category.sold_per_bed, "max_occupancy": prc.room_category.max_occupancy,
-                       "total": prc.count, "free": max(0, prc.count - busiest)}
+                       "total": prc.count, "free": free_all if govt else free_public,
+                       "kept_for_govt": 0 if govt else kept,
+                       "govt_quota": max((q.rooms for q in quotas[cat_id]), default=0)}
     return out
 
 
@@ -212,7 +261,7 @@ def booking_rule(prop) -> BookingRule | None:
 
 
 def check_stay(prop, check_in, check_out, rooms: dict[int, int], govt_grade=None, today=None,
-               exclude_booking=None, allow_past=False) -> dict:
+               exclude_booking=None, allow_past=False, rate_type: str = "public") -> dict:
     """Return problems with the stay as {field: message}; empty when it can be booked."""
     today = today or timezone.localdate()
     errors = {}
@@ -243,7 +292,7 @@ def check_stay(prop, check_in, check_out, rooms: dict[int, int], govt_grade=None
             errors["check_out"] = f"{govt_grade.name} may stay up to {govt_grade.max_nights} nights."
         if sum(rooms.values()) > govt_grade.max_rooms:
             errors["rooms"] = f"{govt_grade.name} may book up to {govt_grade.max_rooms} room(s)."
-    free = availability(prop, check_in, check_out, exclude_booking)
+    free = availability(prop, check_in, check_out, exclude_booking, govt=is_govt_rate(rate_type), today=today)
     short = []
     for cat_id, qty in rooms.items():
         if qty <= 0:
@@ -252,7 +301,8 @@ def check_stay(prop, check_in, check_out, rooms: dict[int, int], govt_grade=None
         if info is None:
             short.append("a room type this guest house does not have")
         elif info["free"] < qty:
-            short.append(f"{info['short_name']} ({info['free']} free)")
+            kept = f", {info['kept_for_govt']} more kept for govt bookings" if info["kept_for_govt"] else ""
+            short.append(f"{info['short_name']} ({info['free']} free{kept})")
     if short:
         errors["rooms"] = "Not enough rooms on these dates: " + ", ".join(short) + "."
     return errors

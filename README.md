@@ -25,7 +25,8 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **User setup** | The Super admin adds users, picks their role and where they work, gives govt-rate eligibility and approval rights, and resets passwords, all from the Users & rights screen. |
 | **Bookings** | Make, change and cancel bookings with live room availability, public / govt / complimentary rates from the rate card, GST, meals and discounts. Govt rates and big discounts wait for approval. Check-in gives real rooms; check-out settles the bill. |
 | **Approvals** | Govt rate, discount and refund requests go to whoever the Super admin allowed, within the role's limits. |
-| **Tests** | 33 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Room calendar and govt quota** | A room-by-night chart per guest house (click to book or open a booking), and rooms the Super admin keeps for govt bookings. |
+| **Tests** | 38 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -91,6 +92,7 @@ These are for trying the system. Before real use, the Super admin changes their 
 * Sign in as `superadmin`, open **Users & rights**, click **Add user**. Choose the role first; the *Works in* list then shows only units that fit that role.
 * Sign in as `fd.sukhatal`, open **Bookings**, click **New booking**, add a Deluxe room and a guest, and confirm. Then try *Govt on duty* as the guest category: the booking waits for approval because front desk staff are not govt-rate eligible.
 * Sign in as `protocol`, open **Approvals** and approve it. Sign in as `fd.sukhatal` again: it is confirmed.
+* Open **Bookings → Room calendar** for TRH Sukhatal. Click an empty night to book it. Super Deluxe shows *+1G* on many nights: a room kept for govt. As `fd.sukhatal`, book Super Deluxe on such a night as a *Public* guest (refused), then as *Govt on duty* (allowed, waits for govt-rate approval).
 * On a booking for today, click **Check in** (enter an ID number), then **Check out** and take the payment. The room turns *Vacant dirty* for housekeeping.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
@@ -236,9 +238,36 @@ Bookings show in Django admin read-only; they are changed only on the dashboard 
 
 ---
 
+## Room calendar
+
+![Room calendar](docs/screenshots/14-room-calendar.png)
+
+**Bookings → Room calendar** (or **Room calendar** on a guest house page) shows one guest house with its rooms down the side and 7, 14 or 30 nights across the top.
+
+* **Bars are bookings:** dashed yellow = waiting for approval (the room is held), blue = booked, green = checked in, grey = checked out. A small govt building icon marks govt or complimentary rates. Click a bar to open the booking.
+* **Rooms get numbers at check-in**, so upcoming bookings sit in the *No room yet* rows under their room type.
+* **The number under each room type** is how many a public booking can still get that night. Red 0 means full.
+* **Click an empty night** on a room (if your role may book) to open *New booking* with that guest house, date and room type already filled in.
+* Everyone sees only the guest houses in their own part of the organisation, the same as the bookings list.
+
+## Govt room quota
+
+![Govt room quota](docs/screenshots/15-govt-quota.png)
+
+The Super admin can keep rooms of a type at a guest house for govt bookings: open the guest house, then **Govt room quota → Add**.
+
+* Public, OTA and walk-in bookings cannot take quota rooms. The booking form says, for example, *Super Dlx (0 free, 1 more kept for govt bookings)*.
+* A govt or complimentary booking uses quota rooms first, then any other free room.
+* **Release days:** quota rooms nobody has claimed go on general sale that many days before the night, so they do not stand empty (0 = never released).
+* **From / To** limit a quota to a period, for example an assembly session. Leave them empty for always.
+* Only the Super admin may add or change a quota, even if a role is given full rights; everyone with bookings access can see it. It is also in Django admin under *Govt room quotas*.
+* On a demo computer, TRH Sukhatal keeps 2 Super Deluxe rooms for govt so you can see it working.
+
+---
+
 ## Next phases
 
-1. **Bookings follow-ups**: room calendar (tape chart), govt quota rules, allotment letter and SMS on booking.
+1. **Bookings follow-ups**: allotment letter and SMS on booking.
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
 3. **Housekeeping and night audit.**
 4. **Rates and OTA channel manager.**

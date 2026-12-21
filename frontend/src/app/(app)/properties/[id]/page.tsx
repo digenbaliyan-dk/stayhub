@@ -1,10 +1,11 @@
 "use client";
 
-import { Accessibility, ArrowLeft, BedDouble, Pencil, Plus, Save } from "lucide-react";
+import { Accessibility, ArrowLeft, BedDouble, CalendarDays, Pencil, Plus, Save } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 
+import { GovtQuotaCard } from "@/components/govt-quota";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,7 @@ export default function PropertyPage() {
 
   const d = detail.data;
   const canEdit = !!me && me.menu.some((m) => m.code === "PROPERTIES" && m.access === "FULL") && (me.is_super_admin || me.level <= 4);
+  const seesBookings = !!me && (me.is_super_admin || me.menu.some((m) => m.code === "BOOKINGS"));
   const refresh = () => {
     detail.reload();
     rooms.reload();
@@ -66,6 +68,11 @@ export default function PropertyPage() {
         <div className="flex flex-wrap items-center gap-2">
           {!d.is_active ? <Badge tone="red">Switched off</Badge> : d.open_for_booking ? <Badge tone="green">Open for booking</Badge> : <Badge>Closed for booking</Badge>}
           <Badge tone="blue">{d.rooms_total} rooms</Badge>
+          {seesBookings && (
+            <Link href={`/bookings/calendar?property=${d.id}`}>
+              <Button variant="outline" size="sm"><CalendarDays className="h-4 w-4" /> Room calendar</Button>
+            </Link>
+          )}
         </div>
       </PageTitle>
 
@@ -92,6 +99,7 @@ export default function PropertyPage() {
               </ul>
             </CardBody>
           </Card>
+          {seesBookings && <GovtQuotaCard propertyId={d.id} roomTypes={d.room_types} canEdit={!!me?.is_super_admin} />}
           <Card>
             <CardHeader title="Rooms right now" subtitle="Status of active rooms" />
             <CardBody className="flex flex-wrap gap-2 pt-3">

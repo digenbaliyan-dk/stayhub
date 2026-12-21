@@ -2,8 +2,8 @@
 
 import { AlertTriangle, ArrowLeft, BadgeCheck, Minus, Plus } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +16,7 @@ import { type Options, RATE_LABEL, addDays, toISO } from "@/lib/bookings";
 import { useApi } from "@/lib/useApi";
 import { inr } from "@/lib/utils";
 
-type RoomType = { room_category: number; code: string; name: string; short_name: string; sold_per_bed: boolean; max_occupancy: number; total: number; free: number; rate: number | null };
+type RoomType = { room_category: number; code: string; name: string; short_name: string; sold_per_bed: boolean; max_occupancy: number; total: number; free: number; kept_for_govt: number; rate: number | null };
 type Avail = { nights: number; rate_type: string; room_types: RoomType[] };
 type Quote = {
   room_amount: string; discount_amount: string; extra_amount: string; meal_amount: string; tax_amount: string; total_amount: string;
@@ -24,18 +24,35 @@ type Quote = {
 };
 
 export default function NewBookingPage() {
+  return (
+    <Suspense fallback={<p className="text-sm text-mute">Loading…</p>}>
+      <NewBooking />
+    </Suspense>
+  );
+}
+
+function NewBooking() {
   const router = useRouter();
+  // The room calendar opens this page with ?property=&check_in=&check_out=&room_category= filled in.
+  const params = useSearchParams();
   const opts = useApi<Options>("/api/bookings/options/");
   const o = opts.data;
   const today = toISO(new Date());
+  const qIn = params.get("check_in");
+  const startIn = qIn && qIn >= today ? qIn : today;
+  const qOut = params.get("check_out");
+  const startOut = qOut && qOut > startIn ? qOut : addDays(startIn, 1);
   const [f, setF] = useState({
-    property: "", check_in: today, check_out: addDays(today, 1), adults: 2, children: 0, guest_category: "", source: "",
+    property: params.get("property") ?? "", check_in: startIn, check_out: startOut, adults: 2, children: 0, guest_category: "", source: "",
     meal_plan: "", discount_type: "", discount_percent: "", account: "", govt_grade: "", requisition_ref: "", ota_ref: "",
     purpose: "", special_requests: "",
   });
   const [guest, setGuest] = useState({ full_name: "", mobile: "", email: "", city: "", designation: "", id_proof_type: "", id_proof_no: "" });
   const [advance, setAdvance] = useState({ amount: "", mode: "", reference: "" });
-  const [rooms, setRooms] = useState<Record<number, number>>({});
+  const [rooms, setRooms] = useState<Record<number, number>>(() => {
+    const c = Number(params.get("room_category"));
+    return c ? { [c]: 1 } : {};
+  });
   const [priced, setPriced] = useState<{ key: string; quote: Quote | null }>({ key: "", quote: null });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -49,7 +66,7 @@ export default function NewBookingPage() {
   const src = o?.sources.find((s) => String(s.id) === source);
   const isGovt = cat && cat.tariff_basis !== "public";
   const datesOk = f.check_out > f.check_in;
-  const avail = useApi<Avail>(property && datesOk ? `/api/bookings/availability/?property=${property}&check_in=${f.check_in}&check_out=${f.check_out}&guest_category=${guestCategory}` : null);
+  const avail = useApi<Avail>(property && guestCategory && datesOk ? `/api/bookings/availability/?property=${property}&check_in=${f.check_in}&check_out=${f.check_out}&guest_category=${guestCategory}` : null);
 
   const roomList = Object.entries(rooms).filter(([, q]) => q > 0).map(([c, q]) => ({ room_category: Number(c), quantity: q }));
   const stay = {
@@ -145,6 +162,7 @@ export default function NewBookingPage() {
                           {t.free} of {t.total} {t.sold_per_bed ? "beds" : "rooms"} free · {t.rate != null ? `${inr(Number(t.rate))}/night` : "no rate set"}
                           {!t.sold_per_bed && ` · up to ${t.max_occupancy}`}
                         </p>
+                        {t.kept_for_govt > 0 && <p className="text-xs font-medium text-[#7c3aed]">{t.kept_for_govt} more kept for govt bookings (govt quota)</p>}
                       </div>
                       <div className="flex items-center gap-1.5">
                         <Button size="icon" variant="outline" aria-label="Fewer" disabled={!n} onClick={() => bump(t.room_category, -1, t.free)}><Minus className="h-4 w-4" /></Button>

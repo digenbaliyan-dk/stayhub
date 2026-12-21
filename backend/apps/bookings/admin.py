@@ -10,7 +10,7 @@ from django.contrib import admin
 
 from apps.core.admin import StayHubAdmin
 
-from .models import ApprovalRequest, Booking, BookingRoom, Guest, Payment
+from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota, Guest, Payment
 
 
 class ReadOnlyAdmin(StayHubAdmin):
@@ -62,3 +62,12 @@ class GuestAdmin(StayHubAdmin):
     list_display = ("full_name", "mobile", "city", "is_blocked")
     search_fields = ("full_name", "mobile", "email")
     list_filter = ("is_blocked",)
+
+
+@admin.register(GovtQuota)
+class GovtQuotaAdmin(StayHubAdmin):
+    """Only the Super admin may add or change (GovtQuota.SUPER_ONLY); others with bookings access may look."""
+
+    list_display = ("property", "room_category", "rooms", "release_days", "valid_from", "valid_to", "is_active")
+    list_filter = ("is_active", "room_category", "property__cluster")
+    search_fields = ("property__name", "note")
