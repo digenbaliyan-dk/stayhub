@@ -16,7 +16,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
+from django.db import models, transaction
 from django.utils import timezone
 
 from apps.bookings.models import ApprovalRequest, Booking, BookingRoom, GovtQuota, Guest, Payment
@@ -60,6 +60,12 @@ class Command(BaseCommand):
                 self._demo_quota()  # demo computers set up before quotas existed get one too
             return
         if o["reset"]:
+            from apps.billing.models import FolioCharge, GatewayOrder, Invoice
+
+            GatewayOrder.objects.all().delete()
+            FolioCharge.objects.all().delete()
+            Invoice.objects.filter(doc_type="CRN").delete()
+            Invoice.objects.all().delete()
             Payment.objects.all().delete()
             ApprovalRequest.objects.all().delete()
             BookingRoom.objects.all().delete()
@@ -177,24 +183,91 @@ class Command(BaseCommand):
                         dirty.add(pool[(len(dirty) * 7) % len(pool)].id)
                 room_rows.append(BookingRoom(booking=b, room_category_id=cat_id, room=room, rate=rate, net_rate=rate))
             # Payments: paid in full at check-out (or by the OTA), an advance for some future stays.
+            booked_on = min(today - timedelta(days=rnd.randint(0, 25)), b.check_in - timedelta(days=1))
             if b.status == Booking.Status.CHECKED_OUT and not b.account_id:
-                mode = modes["OTA"] if b.source.channel_type == "ota" else modes[rnd.choice(["CASH", "UPI", "CARD"])]
+                ota = b.source.channel_type == "ota"
+                mode = modes["OTA"] if ota else modes[rnd.choice(["CASH", "CASH", "UPI", "CARD"])]
                 pays.append(Payment(booking=b, amount=b.total_amount, mode=mode,
-                                    reference="" if mode.code == "CASH" else f"TXN{b.pk}"))
+                                    reference="" if mode.code == "CASH" else f"TXN{b.pk}",
+                                    business_date=booked_on if ota else b.check_out))
             elif b.status in (Booking.Status.CONFIRMED, Booking.Status.CHECKED_IN) and b.source.channel_type == "ota":
-                pays.append(Payment(booking=b, amount=b.total_amount, mode=modes["OTA"], reference=f"TXN{b.pk}"))
+                pays.append(Payment(booking=b, amount=b.total_amount, mode=modes["OTA"], reference=f"TXN{b.pk}",
+                                    business_date=booked_on))
             elif b.status == Booking.Status.CONFIRMED and rnd.random() < 0.4:
                 pays.append(Payment(booking=b, amount=(b.total_amount / 2).quantize(Decimal("1")),
-                                    mode=modes["UPI"], reference=f"UPI{b.pk}"))
+                                    mode=modes["UPI"], reference=f"UPI{b.pk}", business_date=booked_on))
         BookingRoom.objects.bulk_create(room_rows, batch_size=1000)
         Payment.objects.bulk_create(pays, batch_size=1000)
         Room.objects.filter(pk__in=dirty - occupied).update(status=st_vd)
         Room.objects.filter(pk__in=occupied).update(status=st_occ)
 
+        self._billing(today, rnd)
         self._waiting_for_approval(today, guests, rnd)
         self._demo_quota()
         self.stdout.write(self.style.SUCCESS(
             f"Demo bookings loaded: {Booking.objects.count()} bookings, {BookingRoom.objects.count()} room lines."))
+
+    def _billing(self, today, rnd):
+        """Receipt numbers, tax invoices and department bills for the demo stays, and a few folio extras."""
+        from apps.billing import services as BL
+        from apps.finance.models import ChargeHead, InvoiceSeries
+
+        # Receipt and voucher numbers for the demo payments, in date order per guest house.
+        fy = BL.financial_year_for(today)
+        pays = list(Payment.objects.filter(receipt_no="").select_related("booking__property__org_unit")
+                    .order_by("booking__property_id", "business_date", "id"))
+        series = {}
+        for p in pays:
+            doc = "RCP" if p.kind in Payment.MONEY_IN else "RFV"
+            key = (p.booking.property_id, doc)
+            if key not in series:
+                series[key], _ = InvoiceSeries.objects.get_or_create(
+                    property=p.booking.property, financial_year=fy, document_type=doc,
+                    defaults={"prefix": f"{doc}/{BL.series_code(p.booking.property)}/"})
+            s = series[key]
+            p.receipt_no = f"{s.prefix}{s.next_number:05d}"
+            s.next_number += 1
+        Payment.objects.bulk_update(pays, ["receipt_no"], batch_size=1000)
+        for s in series.values():
+            s.save(update_fields=["next_number"])
+
+        # Tax invoices: every stay billed to a department or company, and everyone who left today.
+        modes = {m.code: m for m in PaymentMode.objects.all()}
+        accounts_user = User.objects.filter(username="accounts").first()
+        done = 0
+        stays = (Booking.objects.filter(status=Booking.Status.CHECKED_OUT)
+                 .filter(models.Q(account__isnull=False) | models.Q(check_out=today))
+                 .select_related("property__org_unit", "property__district__state", "guest", "account",
+                                 "guest_category", "meal_plan").order_by("check_out", "id"))
+        for b in stays:
+            BL.post_stay_charges(b)
+            inv = BL.issue_invoice(b, None, day=b.check_out)
+            done += 1
+            if not b.account_id:
+                # The demo payment was the booking estimate; make it match the final bill.
+                b.payments.filter(kind="PAYMENT").update(amount=inv.total_amount)
+            elif (today - b.check_out).days > 6 and rnd.random() < 0.45:
+                paid_on = b.check_out + timedelta(days=rnd.randint(3, (today - b.check_out).days))
+                p = BL.record_payment(b, "PAYMENT", inv.total_amount, modes[rnd.choice(["BANK", "CHEQUE"])],
+                                      accounts_user, reference=f"UTR{b.pk:08d}",
+                                      note=f"{b.account.name} against {inv.number}")
+                Payment.objects.filter(pk=p.pk).update(business_date=paid_on)
+
+        # Guests in house at TRH Sukhatal: their room nights, a meal or laundry, a deposit for some.
+        fd = User.objects.filter(username="fd.sukhatal").first()
+        heads = {h.code: h for h in ChargeHead.objects.filter(code__in=["FOOD", "LAUNDRY", "TAXI"])}
+        in_house = Booking.objects.filter(status=Booking.Status.CHECKED_IN, property__org_unit__code="TRH-sukhatal") \
+            .select_related("property__org_unit", "guest_category", "meal_plan")
+        for i, b in enumerate(in_house):
+            BL.post_stay_charges(b, fd)
+            if "FOOD" in heads and i % 2 == 0:
+                BL.add_charge(b, heads["FOOD"], "Restaurant: dinner", 2, rnd.choice([350, 420, 480]), fd,
+                                  day=today - timedelta(days=1) if b.check_in < today else today)
+            if "LAUNDRY" in heads and i % 3 == 0:
+                BL.add_charge(b, heads["LAUNDRY"], "Laundry: 6 pieces", 6, 40, fd)
+            if i % 4 == 1:
+                BL.record_payment(b, "DEPOSIT", 2000, modes["CASH"], fd, note="Security deposit at check-in")
+        self.stdout.write(f"Demo billing: {done} tax invoices, receipt numbers on {len(pays)} payments.")
 
     def _demo_quota(self):
         """Keep 2 rooms of TRH Sukhatal's best room type for govt bookings, so the calendar shows a quota."""

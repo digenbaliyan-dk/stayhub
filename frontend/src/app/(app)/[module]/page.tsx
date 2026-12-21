@@ -12,7 +12,6 @@ import { useAuth } from "@/lib/auth";
 // What each screen will do, from the build plan. Shown until the screen is built.
 const PLANNED: Record<string, string[]> = {
   "/corporate": ["Govt requisitions and allotment letters", "Department and company accounts with credit limits"],
-  "/front-desk": ["Arrivals, check-in with ID proof, room grid", "Folio, GST invoice and payments"],
   "/housekeeping": ["Room status board", "Cleaning tasks by type and attendant"],
   "/restaurant": ["Orders and room-service bills posted to the guest folio"],
   "/night-audit": ["Day close, cash count and business date roll-over"],
@@ -21,7 +20,6 @@ const PLANNED: Record<string, string[]> = {
   "/guests": ["Guest profiles, stay history, block list"],
   "/feedback": ["WhatsApp survey after checkout, review scores by property"],
   "/reports": ["MIS: occupancy, revenue, ADR, RevPAR by property and cluster", "Excel downloads"],
-  "/accounts": ["GST reports, Tally export, state accounts system export", "Bank reconciliation"],
   "/super-admin": ["Organisation profile, integrations, payment gateways (central or per guest house)", "Activity log"],
 };
 

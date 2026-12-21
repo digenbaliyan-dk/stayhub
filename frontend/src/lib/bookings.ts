@@ -88,7 +88,7 @@ export type BookingDetail = BookingRow & {
   created_by_name: string;
   lines: Line[];
   approvals: Approval[];
-  payments: { id: number; kind: string; amount: number; mode_name: string; reference: string; created_at: string; received_by_name: string }[];
+  payments: { id: number; kind: string; kind_name: string; receipt_no: string; amount: number; mode_name: string; reference: string; created_at: string; received_by_name: string }[];
   actions: ("modify" | "cancel" | "check_in" | "check_out" | "no_show" | "pay")[];
 };
 

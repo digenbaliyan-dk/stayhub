@@ -303,7 +303,8 @@ class Command(BaseCommand):
         modes = {}
         for code, name, ref in [("CASH", "Cash", False), ("UPI", "UPI", True), ("CARD", "Card", True),
                                 ("BANK", "Bank transfer", True), ("BILLTO", "Bill to company or department", False),
-                                ("CHEQUE", "Cheque", True), ("OTA", "Through OTA", True)]:
+                                ("CHEQUE", "Cheque", True), ("OTA", "Through OTA", True),
+                                ("ONLINE", "Online (payment gateway)", True)]:
             modes[code] = upsert(PaymentMode, {"code": code}, name=name, needs_reference=ref,
                                  settles_same_day=code in {"CASH", "UPI", "CARD"})
         codes(RefundMode, [("ORIGINAL", "Original payment"), ("BANK", "Bank transfer"), ("CASH", "Cash"),
@@ -316,11 +317,15 @@ class Command(BaseCommand):
         for code, mode in modes.items():
             upsert(LedgerMapping, {"charge_head": None, "payment_mode": mode}, tally_ledger=f"{mode.name} Account",
                    state_head_code="")
+        # GST rule 46: an invoice number has at most 16 characters, unique in the financial year.
+        # INV/SUKHAT/00001 = tax invoice, RCP receipt, CRN credit note, RFV refund voucher.
         for prop in self.props:
-            short = prop.org_unit.code.replace("TRH-", "")[:6].upper()
-            for doc, prefix in [("INV", "INV"), ("RCP", "RCP")]:
-                upsert(InvoiceSeries, {"property": prop, "financial_year": self.fy, "document_type": doc},
-                       prefix=f"{prefix}-{short}-2627-")
+            short = prop.org_unit.code.replace("TRH-", "").replace("-", "")[:6].upper()
+            for doc in ("INV", "RCP", "CRN", "RFV"):
+                series = InvoiceSeries.objects.filter(property=prop, financial_year=self.fy, document_type=doc).first()
+                if series is None or series.next_number == 1:  # never renumber a series in use
+                    upsert(InvoiceSeries, {"property": prop, "financial_year": self.fy, "document_type": doc},
+                           prefix=f"{doc}/{short}/")
 
     # 9 ---------------------------------------------------------------
     def channels(self):

@@ -16,3 +16,7 @@ export function inrShort(n: number) {
 }
 
 export const num = (n: number) => Math.round(n).toLocaleString("en-IN");
+
+/** ₹12,34,567.50 (Indian grouping, with paise) for bills */
+export const inr2 = (n: number | string) =>
+  (Number(n) < 0 ? "-₹" : "₹") + Math.abs(Number(n)).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

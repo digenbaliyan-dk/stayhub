@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, CalendarRange, IndianRupee, LogIn, LogOut, UserX, XCircle } from "lucide-react";
+import { ArrowLeft, CalendarRange, IndianRupee, ReceiptText, LogIn, LogOut, UserX, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -14,6 +14,7 @@ import { ErrorNote, Field } from "@/components/ui/field";
 import { Input, Select } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { api } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { type BookingDetail, type Options, RATE_LABEL, STATUS_TONE, fmtDate, fmtDateTime } from "@/lib/bookings";
 import { useApi } from "@/lib/useApi";
 import { inr } from "@/lib/utils";
@@ -33,6 +34,7 @@ export default function BookingPage() {
   const b = useApi<BookingDetail>(`/api/bookings/${id}/`);
   const opts = useApi<Options>("/api/bookings/options/");
   const [dialog, setDialog] = useState<Dialog>(null);
+  const { me } = useAuth();
   const d = b.data;
   const close = () => setDialog(null);
   const done = () => {
@@ -52,6 +54,9 @@ export default function BookingPage() {
       <PageTitle title={`${d.booking_no} · ${d.guest.full_name}`} subtitle={`${d.property_name} · ${fmtDate(d.check_in)} to ${fmtDate(d.check_out)} · ${d.nights} night${d.nights > 1 ? "s" : ""}`}>
         <div className="flex flex-wrap items-center gap-2">
           <Badge tone={STATUS_TONE[d.status]} className="px-3 py-1 text-sm">{d.status_name}</Badge>
+          {(d.status === "CHECKED_IN" || d.status === "CHECKED_OUT" || d.status === "CONFIRMED") && me?.menu.some((m) => m.code === "FRONTDESK") && (
+            <Link href={`/front-desk/${d.id}`}><Button variant="outline"><ReceiptText className="h-4 w-4" /> Folio & bill</Button></Link>
+          )}
           {can("check_in") && <Button onClick={() => setDialog("check_in")}><LogIn className="h-4 w-4" /> Check in</Button>}
           {can("check_out") && <Button onClick={() => setDialog("check_out")}><LogOut className="h-4 w-4" /> Check out</Button>}
           {can("pay") && <Button variant="outline" onClick={() => setDialog("pay")}><IndianRupee className="h-4 w-4" /> Payment</Button>}
@@ -146,8 +151,8 @@ export default function BookingPage() {
               <CardBody className="space-y-2 text-sm">
                 {d.payments.map((p) => (
                   <div key={p.id} className="flex justify-between gap-2">
-                    <span className="text-mute">{fmtDateTime(p.created_at)} · {p.kind === "REFUND" ? "Refund" : p.mode_name}{p.reference && ` (${p.reference})`}</span>
-                    <span className="tabular">{p.kind === "REFUND" ? "-" : ""}{inr(Number(p.amount))}</span>
+                    <span className="text-mute">{fmtDateTime(p.created_at)} · {p.kind === "PAYMENT" ? p.mode_name : `${p.kind_name} (${p.mode_name})`}{p.reference && ` (${p.reference})`}{p.receipt_no && ` · ${p.receipt_no}`}</span>
+                    <span className="tabular">{p.kind === "REFUND" || p.kind === "DEP_RET" ? "-" : ""}{inr(Number(p.amount))}</span>
                   </div>
                 ))}
                 {d.approvals.filter((a) => a.status !== "PENDING").map((a) => (

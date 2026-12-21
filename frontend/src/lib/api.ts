@@ -71,6 +71,26 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, ret
   return r.json() as Promise<T>;
 }
 
+/** Open a PDF from the API (invoice, receipt) in a new browser tab, to view, print or save. */
+export async function openPdf(path: string, retry = true): Promise<string | null> {
+  const win = window.open("", "_blank");
+  try {
+    const r = await fetch(`${API_URL}${path}`, { headers: tokens.access ? { Authorization: `Bearer ${tokens.access}` } : {} });
+    if (r.status === 401 && retry && (await refreshAccess())) {
+      win?.close();
+      return openPdf(path, false);
+    }
+    if (!r.ok) throw new Error(r.statusText || `Error ${r.status}`);
+    const url = URL.createObjectURL(await r.blob());
+    if (win) win.location.href = url;
+    else window.location.href = url;
+    return null;
+  } catch (e) {
+    win?.close();
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 export async function login(username: string, password: string) {
   const data = await api<{ access: string; refresh: string }>(
     "/api/auth/token/",
