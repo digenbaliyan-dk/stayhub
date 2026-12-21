@@ -1,7 +1,7 @@
 """
 Load the starting masters and demo users.
 
-    python manage.py seed_demo                  masters, 49 guest houses and 11 demo users
+    python manage.py seed_demo                  masters, 49 guest houses and 13 demo users
     python manage.py seed_demo --no-demo-users  the same without demo users (for a live server;
                                                 then run create_superadmin)
 
@@ -27,8 +27,8 @@ from apps.geography.models import (Country, District, IdProofType, Language, Nat
                                    State)
 from apps.guests.models import Account, AccountType, GovtGrade, GuestBlockReason, GuestCategory, ProtocolLevel
 from apps.org.models import Cluster, Department, FinancialYear, OrgLevel, OrgUnit, Property
-from apps.rooms.models import (Amenity, BedType, HousekeepingTaskType, OutOfOrderReason, PropertyRoomCategory, Room,
-                               RoomCategory, RoomStatus)
+from apps.rooms.models import (Amenity, BedType, HousekeepingTaskType, LinenItem, OutOfOrderReason,
+                               PropertyRoomCategory, Room, RoomCategory, RoomStatus)
 from apps.system.models import DocumentTemplate, GeneralSetting, IntegrationSetting, OrganisationProfile
 from apps.tariffs.models import (BookingRule, CancellationPolicy, CancellationReason, DiscountType, ExtraBedPolicy,
                                  MealPlan, Season, Tariff)
@@ -170,16 +170,14 @@ class Command(BaseCommand):
                          display_order=i, min_rate=lo, max_rate=hi)
             cat.amenities.set([amen[f] for f in feats if f in amen])
             self.cats[code] = cat
-        for code, name, colour in [("VC", "Vacant clean", "#30a46c"), ("VD", "Vacant dirty", "#f76b15"),
-                                   ("OCC", "Occupied", "#3e63dd"), ("RES", "Reserved", "#8e4ec6"),
-                                   ("OOO", "Out of order", "#e5484d"), ("BLK", "Blocked", "#6f6e77")]:
+        for code, name, colour in D.ROOM_STATUSES:
             upsert(RoomStatus, {"code": code}, name=name, colour=colour)
         codes(OutOfOrderReason, [("PLUMB", "Plumbing"), ("ELEC", "Electrical"), ("HEATER", "Heater or geyser"),
                                  ("FURN", "Furniture"), ("DEEP", "Deep cleaning"), ("OTHER", "Other")])
-        for code, name, mins in [("CHECKOUT", "Checkout clean", 30), ("STAYOVER", "Stayover clean", 15),
-                                 ("DEEP", "Deep clean", 90), ("TURNDOWN", "Turndown", 10),
-                                 ("INSPECT", "Inspection", 10)]:
+        for code, name, mins in D.HK_TASK_TYPES:
             upsert(HousekeepingTaskType, {"code": code}, name=name, standard_minutes=mins)
+        for code, name, kind, unit, per_room in D.LINEN_ITEMS:
+            upsert(LinenItem, {"code": code}, name=name, kind=kind, unit=unit, per_room=per_room)
 
         # Room counts and public rates per property, generated exactly like the demo.
         vc = RoomStatus.objects.get(code="VC")
@@ -382,6 +380,8 @@ class Command(BaseCommand):
             ("pm.sukhatal", "Manager", "TRH Sukhatal", "PM", sukhatal, True),
             ("fd.sukhatal", "Front Desk", "TRH Sukhatal", "FD", sukhatal, False),
             ("hk.sukhatal", "Housekeeping", "TRH Sukhatal", "HK", sukhatal, False),
+            ("hk2.sukhatal", "Housekeeping 2", "TRH Sukhatal", "HK", sukhatal, False),
+            ("hks.sukhatal", "HK Supervisor", "TRH Sukhatal", "HKS", sukhatal, False),
         ]
         for username, first, last, role, unit, staff in rows:
             user, created = User.objects.get_or_create(username=username)

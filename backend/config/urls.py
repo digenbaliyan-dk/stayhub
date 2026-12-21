@@ -18,6 +18,8 @@ StayHub web addresses.
     /api/payments/<id>/receipt/   printable receipt or refund voucher
     /api/credit/            what departments and companies owe; /api/credit/settle/ records their payment
     /api/cash-report/       daily cash report of a guest house
+    /api/housekeeping/...   room status board, cleaning tasks, inspection, maintenance tickets, linen,
+                            lost and found (see apps/housekeeping/api.py)
     /api/docs/              interactive API documentation (Swagger)
 """
 
@@ -37,6 +39,7 @@ from apps.billing.api import (FolioViewSet, GatewayOrderViewSet, InvoiceViewSet,
                               credit_outstanding, credit_settle)
 from apps.bookings.api import ApprovalViewSet, BookingViewSet, GovtQuotaViewSet
 from apps.core.api import register_app_masters
+from apps.housekeeping.api import HKRoomViewSet, LinenViewSet, LostFoundViewSet, TaskViewSet, TicketViewSet
 from apps.core.dashboard import dashboard_summary
 from apps.core.scoping import can_view
 from apps.org.api import PropertyViewSet
@@ -56,6 +59,11 @@ router.register("folios", FolioViewSet, basename="folios")
 router.register("gateway-orders", GatewayOrderViewSet, basename="gateway-orders")
 router.register("invoices", InvoiceViewSet, basename="invoices")
 router.register("payments", PaymentViewSet, basename="payments")
+router.register("housekeeping/rooms", HKRoomViewSet, basename="hk-rooms")
+router.register("housekeeping/tasks", TaskViewSet, basename="hk-tasks")
+router.register("housekeeping/tickets", TicketViewSet, basename="hk-tickets")
+router.register("housekeeping/linen", LinenViewSet, basename="hk-linen")
+router.register("housekeeping/lost-found", LostFoundViewSet, basename="hk-lost-found")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",

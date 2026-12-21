@@ -5,7 +5,8 @@ import {
   ArrowDownRight, ArrowUpRight, BadgeCheck, BedDouble, CalendarClock, Hotel, IndianRupee, LogIn, LogOut, Percent,
   TrendingUp,
 } from "lucide-react";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
 
 import { EChart } from "@/components/charts/echart";
 import { axisBase, INK, MUTE, SEQ, SERIES, tooltipBase } from "@/components/charts/theme";
@@ -77,9 +78,17 @@ function MiniStat({ icon: I, label, value }: { icon: typeof Hotel; label: string
 
 export default function DashboardPage() {
   const { me } = useAuth();
+  const router = useRouter();
   const [days, setDays] = useState(30);
-  const { data, error, loading } = useApi<Summary>(`/api/dashboard/summary/?days=${days}`);
+  // Roles without the dashboard (e.g. housekeeping staff) go to their first screen instead.
+  const noDashboard = !!me && !me.menu.some((m) => m.code === "DASHBOARD");
+  const home = noDashboard ? me.menu[0]?.route ?? null : null;
+  useEffect(() => {
+    if (home) router.replace(home);
+  }, [home, router]);
+  const { data, error, loading } = useApi<Summary>(noDashboard ? null : `/api/dashboard/summary/?days=${days}`);
 
+  if (noDashboard) return <p className="text-sm text-mute">{home ? "Opening your screen…" : "Your role has no screens yet. Ask the Super admin."}</p>;
   if (error) return <p className="text-sm text-bad">{error}</p>;
   const k = data?.kpis;
 
@@ -245,7 +254,7 @@ export default function DashboardPage() {
           <div className="space-y-6">
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
               <Kpi i={0} icon={Percent} label="Occupancy tonight" value={`${k.occupancy_tonight}%`} delta={k.occupancy_change} hint="vs last week" />
-              <Kpi i={1} icon={BedDouble} tone="teal" label="Rooms free tonight" value={num(k.rooms_free_tonight)} hint={`of ${num(k.rooms)} rooms + dorm beds`} />
+              <Kpi i={1} icon={BedDouble} tone="teal" label="Rooms free tonight" value={num(k.rooms_free_tonight)} hint={`of ${num(k.rooms)} rooms + dorm beds${k.rooms_out_of_order ? ` · ${num(k.rooms_out_of_order)} out of order` : ""}${k.rooms_dirty ? ` · ${num(k.rooms_dirty)} to clean` : ""}`} />
               <Kpi i={2} icon={IndianRupee} tone="violet" label="Revenue today" value={inr(k.revenue_today)} hint={`ADR ${inr(k.adr)} · RevPAR ${inr(k.revpar)}`} />
               <Kpi i={3} icon={TrendingUp} tone="amber" label={`Revenue, last ${days} days`} value={inrShort(k.revenue_period)} hint="all channels" />
             </div>

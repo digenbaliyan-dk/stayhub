@@ -155,3 +155,18 @@ class HousekeepingTaskType(MasterModel):
 
     EDIT_LEVEL = Level.HEAD_OFFICE
     MODULE = "HOUSEKEEPING"
+
+
+class LinenItem(MasterModel):
+    """Linen and guest amenities that housekeeping counts: bedsheets, towels, soap, water bottles..."""
+
+    kind = models.CharField(max_length=10, choices=[("linen", "Linen (washed and reused)"),
+                                                    ("amenity", "Amenity (used up)")], default="linen")
+    unit = models.CharField(max_length=20, default="piece")
+    per_room = models.PositiveSmallIntegerField(default=0, help_text="Usual number put in a room at each clean.")
+
+    EDIT_LEVEL = Level.HEAD_OFFICE
+    MODULE = "HOUSEKEEPING"
+
+    class Meta(MasterModel.Meta):
+        verbose_name = "linen or amenity item"

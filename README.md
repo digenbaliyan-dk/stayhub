@@ -19,7 +19,7 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Logins** | Only the Super admin creates users and decides who gets govt rates and who may approve what. |
 | **REST API** (`/api/`) | One endpoint per master, already scoped and permission-checked. Interactive docs at `/api/docs/`. |
 | **Dashboard** (`frontend/`) | **Next.js + TypeScript + Tailwind + ECharts**. Login, a menu that changes with the user's role, KPI tiles and charts, Properties, Masters and Users screens. |
-| **Seed data** | 49 guest houses in 6 clusters, 988 rooms with the same room counts and rates as the demo HTML, and 11 demo users (one per role). |
+| **Seed data** | 49 guest houses in 6 clusters, 988 rooms with the same room counts and rates as the demo HTML, and 13 demo users (one per role, plus a second housekeeping attendant). |
 | **Excel import** | Brings old guest house data in from an Excel sheet (`import_excel`). |
 | **Guest house and room screens** | Open any guest house to edit its details and rooms, add a run of rooms (e.g. 201 to 210), or switch a room off. Head office adds new guest houses. Room counts per type always match the real rooms. |
 | **User setup** | The Super admin adds users, picks their role and where they work, gives govt-rate eligibility and approval rights, and resets passwords, all from the Users & rights screen. |
@@ -30,7 +30,8 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **GST invoices** | At check-out a numbered tax invoice (e.g. `INV/SUKHAT/00012`, within GST's 16-character limit) is made for the guest or for the department / company on the booking, with a printable PDF. Accounts cancels a wrong invoice with a credit note. |
 | **Department credit** | What each department or company owes, aged 0-30 / 31-60 / 61-90 / 90+ days, credit limits checked at check-out, and their payments shared over their bills. |
 | **Daily cash report** | Money in and out of a guest house for one day, by payment mode and by cashier, plus the invoices and GST of the day. Printable. |
-| **Tests** | 50 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Housekeeping** | A room status board (dirty, clean, inspected, occupied, out of order) driven by check-out and check-in, daily cleaning tasks shared among attendants, a phone screen where staff start and finish rooms, supervisor inspection, maintenance tickets and guest complaints that take a room off sale until fixed, a linen and amenities log, and a lost & found register. |
+| **Tests** | 66 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -89,7 +90,9 @@ All demo accounts use the password **`StayHub@2026`**. The login page lists them
 | `clm.almora` | Cluster manager | L3 | The 9 guest houses of the Almora cluster |
 | `pm.sukhatal` | Property manager | L4 | TRH Sukhatal only |
 | `fd.sukhatal` | Front desk | L5 | TRH Sukhatal only |
-| `hk.sukhatal` | Housekeeping | L5 | Housekeeping at TRH Sukhatal only |
+| `hk.sukhatal` | Housekeeping | L5 | Housekeeping at TRH Sukhatal only (opens on the phone screen) |
+| `hk2.sukhatal` | Housekeeping | L5 | A second attendant, so tasks can be shared out |
+| `hks.sukhatal` | Housekeeping supervisor | L5 | Gives out tasks, inspects rooms, closes tickets at TRH Sukhatal |
 
 These are for trying the system. Before real use, the Super admin changes their passwords or makes them inactive.
 
@@ -102,6 +105,8 @@ These are for trying the system. Before real use, the Super admin changes their 
 * Sign in as `protocol`, open **Approvals** and approve it. Sign in as `fd.sukhatal` again: it is confirmed.
 * Open **Bookings → Room calendar** for TRH Sukhatal. Click an empty night to book it. Super Deluxe shows *+1G* on many nights: a room kept for govt. As `fd.sukhatal`, book Super Deluxe on such a night as a *Public* guest (refused), then as *Govt on duty* (allowed, waits for govt-rate approval).
 * On a booking for today, click **Check in** (enter an ID number), then **Check out** and take the payment. The room turns *Vacant dirty* for housekeeping.
+* Sign in as `hk.sukhatal` (on a phone if you like): **My rooms** lists today's rooms. Tap **Start**, then **Done**; the room turns *Clean*. Sign in as `hks.sukhatal`, open **Housekeeping → Cleaning tasks** and **Inspect** it: it turns *Inspected, ready*.
+* As `hks.sukhatal`, click a clean room on the **Room board**, **Report problem**, tick *Room out of order*. The room calendar now shows it striped red, the room type has one fewer free room on those nights, and check-in refuses it. Mark the ticket **Fixed**: the room becomes dirty with a "clean after repair" task.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -258,6 +263,42 @@ Bookings show in Django admin read-only; they are changed only on the dashboard 
 * **Click an empty night** on a room (if your role may book) to open *New booking* with that guest house, date and room type already filled in.
 * Everyone sees only the guest houses in their own part of the organisation, the same as the bookings list.
 
+## Housekeeping
+
+![Housekeeping room board](docs/screenshots/20-housekeeping-board.png)
+
+Open **Housekeeping** in the menu. Attendants start on **My rooms**, made for a phone; supervisors and managers start on the **Room board**.
+
+**Room status.** A room moves through these states by itself:
+
+| Event | Room becomes |
+|---|---|
+| Guest checks out | **Vacant dirty**, and a *Checkout clean* task is made for today (marked *Guest waiting* if guests of that type are arriving without a room) |
+| Attendant marks the clean done | **Vacant clean** |
+| Supervisor inspects: pass | **Inspected, ready** |
+| Supervisor inspects: fail (with a note) | **Vacant dirty** again; the task goes back to the attendant |
+| Guest checks in | **Occupied** |
+| Maintenance ticket with *Room out of order* | **Out of order** (if a guest is in it, when they leave) |
+| Ticket fixed | **Vacant dirty**, with a *Clean after repair* task |
+
+Check-in may use an inspected or a clean room only; on *Auto* it takes an inspected room first. A dirty or out-of-order room is refused, and if every room of the type is dirty the desk sees which rooms housekeeping still has to do. A supervisor can also set a room dirty, clean or inspected by hand, with a reason. Every change is kept in the room's status history.
+
+**Cleaning tasks.** **Make today's list** adds a checkout clean for every dirty room and a stayover clean for every occupied room whose guest is not leaving today. **Share out** gives the unassigned tasks to the attendants (not the supervisor), evening out the minutes of work from the *Housekeeping task type* master. Supervisors can add tasks (deep clean, turndown), change who does a room and skip tasks. An attendant may pick up an unassigned room but not one given to someone else. When finishing a room the attendant can record the linen and amenities put in (*Standard set* fills the usual numbers per room).
+
+![Phone screen](docs/screenshots/21-housekeeping-phone.png)
+
+**Maintenance and complaints.** Anyone in housekeeping, and the front desk for guest complaints, can raise a ticket for a room or another place (kitchen, lobby). With *Room out of order* the room is not sold from the start date up to *Back in service from*, and on every later night until the ticket is fixed. The room calendar shows the period striped red, room availability and the dashboard's *Rooms free tonight* leave it out, and StayHub warns if the remaining rooms do not cover the bookings already taken. Supervisors and managers mark tickets *Being fixed* (with the technician), change the date, *Fixed* (with cost) or *Cancel*.
+
+![Maintenance tickets](docs/screenshots/22-maintenance-tickets.png)
+
+**Linen & amenities.** Record pieces put in rooms, sent to and back from the laundry, damaged or lost, and new stock. The summary shows each item for the chosen dates and how many pieces are still at the laundry. Items are a master (*Linen or amenity items*) head office can change.
+
+**Lost & found.** Log a found item against a room; the last guest of the room is linked as the likely owner. Valuables and documents go back only after an ID proof is noted, and are handed to the police or authority, never disposed of. Other items are kept 90 days (an assumption for the department to confirm) before a supervisor may dispose of them.
+
+**Who may do what.** Housekeeping (full) = attendant. Housekeeping supervisor role, or property manager and above with Housekeeping full = supervisor. Front desk (full) may raise tickets and log or return lost property, and sees the board. Everything is limited to the user's part of the organisation as usual.
+
+![Room calendar with an out-of-order room](docs/screenshots/23-calendar-out-of-order.png)
+
 ## Govt room quota
 
 ![Govt room quota](docs/screenshots/15-govt-quota.png)
@@ -277,7 +318,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 
 1. **Bookings follow-ups**: allotment letter and SMS on booking.
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
-3. **Housekeeping and night audit.**
+3. **Night audit** (housekeeping is done).
 4. **Rates and OTA channel manager.**
 5. **Reports and accounting exports** to Tally and the state accounts system.
 

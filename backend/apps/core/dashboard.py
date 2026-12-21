@@ -97,6 +97,18 @@ def dashboard_summary(request):
     departures = bookings.filter(check_out=today, status__in=[st.CHECKED_IN, st.CHECKED_OUT]).count()
     pending = scope_queryset(ApprovalRequest.objects.filter(status=ApprovalRequest.Status.PENDING),
                              request.user).count()
+    # Rooms out of order tonight (maintenance tickets) and rooms waiting for housekeeping.
+    from apps.housekeeping.models import MaintenanceTicket
+    from apps.rooms.models import Room
+
+    out_of_order = 0
+    for t in MaintenanceTicket.objects.filter(property_id__in=prop_ids, blocks_room=True, room__isnull=False,
+                                              status__in=MaintenanceTicket.OPEN_STATES,
+                                              block_from__lte=today).select_related("room__category"):
+        if t.blocked_nights(today, today + timedelta(days=1), today) and t.room.status_id and \
+                t.room.status.code == "OOO":
+            out_of_order += t.room.beds if t.room.category.sold_per_bed else 1
+    dirty = Room.objects.filter(property_id__in=prop_ids, is_active=True, status__code="VD").count()
 
     return Response(
         {
@@ -108,7 +120,9 @@ def dashboard_summary(request):
                 "rooms": total_rooms,
                 "occupancy_tonight": tonight["occupancy"],
                 "occupancy_change": round(tonight["occupancy"] - prev["occupancy"], 1),
-                "rooms_free_tonight": total_rooms - sold_tonight,
+                "rooms_free_tonight": max(0, total_rooms - sold_tonight - out_of_order),
+                "rooms_out_of_order": out_of_order,
+                "rooms_dirty": dirty,
                 "revenue_today": tonight["revenue"],
                 "revenue_period": month_rev,
                 "adr": round(tonight["revenue"] / sold_tonight) if sold_tonight else 0,

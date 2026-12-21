@@ -273,9 +273,10 @@ function CheckInDialog({ d, o, onClose, onDone }: DialogProps) {
     if (err) setError(err);
     else onDone();
   }
-  const usable = (rooms.data ?? []).filter((r) => r.is_active && !["Occupied", "Out of order", "Blocked"].includes(r.status_name ?? ""));
+  // Housekeeping must have cleaned the room: dirty, occupied, out of order and blocked rooms are not offered.
+  const usable = (rooms.data ?? []).filter((r) => r.is_active && !["Occupied", "Out of order", "Blocked", "Vacant dirty"].includes(r.status_name ?? ""));
   return (
-    <Modal title="Check in" subtitle="Leave a room on Auto and the first clean vacant room of that type is given." onClose={onClose}
+    <Modal title="Check in" subtitle="Leave a room on Auto and the first inspected (or else clean) room of that type is given. Dirty rooms are not offered." onClose={onClose}
       footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={save}><LogIn className="h-4 w-4" /> Check in</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">

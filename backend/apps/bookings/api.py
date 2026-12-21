@@ -44,8 +44,9 @@ from apps.channels.models import BookingSource
 from apps.finance.models import PaymentMode
 from apps.geography.models import IdProofType
 from apps.guests.models import Account, GovtGrade, GuestCategory
+from apps.housekeeping import services as HK
 from apps.org.models import Property
-from apps.rooms.models import PropertyRoomCategory, Room, RoomCategory, RoomStatus
+from apps.rooms.models import PropertyRoomCategory, Room, RoomCategory
 from apps.tariffs.models import CancellationReason, DiscountType, MealPlan
 
 from . import services as S
@@ -573,7 +574,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
             raise ValidationError({"id_proof_no": "Enter the guest's ID proof before check-in."})
         _lock_property(b.property_id)
         wanted = {int(k): int(v) for k, v in (request.data.get("assignments") or {}).items() if v}
-        _assign_rooms(b, wanted)
+        _assign_rooms(b, wanted, user)
         b.status = Booking.Status.CHECKED_IN
         b.checked_in_at = timezone.now()
         b.updated_by = user
@@ -616,7 +617,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         b.save()
         if not B.active_invoice(b) and b.charges.filter(is_void=False, invoice=None).exists():
             B.issue_invoice(b, user)
-        _release_rooms(b)
+        _release_rooms(b, user)
         return Response(booking_detail(b, user))
 
     @extend_schema(request=None, responses=OpenApiTypes.OBJECT)
@@ -655,19 +656,35 @@ def _refund(b: Booking, amount, user):
     B.record_payment(b, "REFUND", amount, mode, user, note=note)
 
 
-def _assign_rooms(b: Booking, wanted: dict[int, int]) -> None:
-    """Give every line of the booking a real room. ``wanted`` maps line id -> room id chosen at the desk."""
-    blocked = set(RoomStatus.objects.filter(code__in=["OOO", "BLK"]).values_list("id", flat=True))
+def _assign_rooms(b: Booking, wanted: dict[int, int], user=None) -> None:
+    """
+    Give every line of the booking a real room. ``wanted`` maps line id -> room id chosen at the desk.
+
+    Only rooms housekeeping has made ready may be given: inspected (VI) first, then clean (VC).
+    A dirty (VD), out of order or blocked room, or one a maintenance ticket takes out of order
+    during the stay, is refused.
+    """
+    today = timezone.localdate()
+    HK.sync_blocks(b.property, today)
+    off_sale = HK.blocked_rooms(b.property, max(b.check_in, today), b.check_out, today)
     in_use = (BookingRoom.objects.filter(booking__property=b.property, booking__status=Booking.Status.CHECKED_IN,
                                          room__isnull=False)
               .values("room").annotate(n=Count("id")))
     used = {r["room"]: r["n"] for r in in_use}
-    rooms = {r.id: r for r in Room.objects.filter(property=b.property, is_active=True).select_related("status")}
+    rooms = {r.id: r for r in Room.objects.filter(property=b.property, is_active=True)
+             .select_related("status", "category")}
+
+    def has_space(room):
+        return used.get(room.id, 0) < (room.beds if room.category.sold_per_bed else 1)
+
+    def ready(room):
+        code = HK.code_of(room)
+        # A dorm with guests in it stays OCC; new guests may join while beds are free.
+        return room.id not in off_sale and (code in HK.READY or (code == HK.OCC and room.category.sold_per_bed)
+                                            or code == "")
 
     def free(room, cat_id):
-        if room.category_id != cat_id or room.status_id in blocked:
-            return False
-        return used.get(room.id, 0) < (room.beds if room.category.sold_per_bed else 1)
+        return room.category_id == cat_id and ready(room) and has_space(room)
 
     lines = list(b.rooms.select_related("room_category"))
     done = set()
@@ -675,34 +692,44 @@ def _assign_rooms(b: Booking, wanted: dict[int, int]) -> None:
         rid = wanted.get(ln.id) or ln.room_id
         if rid:
             room = rooms.get(rid)
-            if room is None or not free(room, ln.room_category_id):
+            if room is None or room.category_id != ln.room_category_id or not has_space(room):
                 raise ValidationError({"assignments": f"Room {room.room_no if room else rid} is not free for "
                                                       f"{ln.room_category.short_name}."})
+            if not ready(room):
+                why = HK.check_room_for_stay(room, b.check_in, b.check_out, today) or \
+                    f"Room {room.room_no} is not ready ({room.status.name.lower()})."
+                raise ValidationError({"assignments": why})
             ln.room = room
             used[room.id] = used.get(room.id, 0) + 1
             done.add(ln.id)
     for ln in lines:
         if ln.id in done:
             continue
-        # Prefer clean vacant rooms, then any other free room of the type.
+        # Inspected rooms first, then clean ones.
+        rank = {HK.VI: 0, HK.VC: 1}
         choices = sorted((r for r in rooms.values() if free(r, ln.room_category_id)),
-                         key=lambda r: (r.status.code != "VC" if r.status_id else True, r.room_no))
+                         key=lambda r: (rank.get(HK.code_of(r), 2), r.room_no))
         if not choices:
+            dirty = [r.room_no for r in rooms.values() if r.category_id == ln.room_category_id and has_space(r)
+                     and HK.code_of(r) == HK.VD and r.id not in off_sale]
+            if dirty:
+                raise ValidationError({"assignments": f"No {ln.room_category.short_name} room is clean yet. "
+                                                      f"Waiting for housekeeping: {', '.join(sorted(dirty))}."})
             raise ValidationError({"assignments": f"No {ln.room_category.short_name} room is free to give now."})
         ln.room = choices[0]
         used[ln.room.id] = used.get(ln.room.id, 0) + 1
     BookingRoom.objects.bulk_update(lines, ["room"])
-    occ = RoomStatus.objects.filter(code="OCC").first()
-    Room.objects.filter(pk__in=[ln.room_id for ln in lines]).update(status=occ)
+    for room_id in {ln.room_id for ln in lines}:
+        HK.room_occupied(rooms[room_id], b, user)
 
 
-def _release_rooms(b: Booking) -> None:
-    """After check-out the rooms need cleaning (vacant dirty), unless other guests still share a dorm."""
-    ids = set(b.rooms.exclude(room=None).values_list("room", flat=True))
-    still = set(BookingRoom.objects.filter(room__in=ids, booking__status=Booking.Status.CHECKED_IN)
-                .values_list("room", flat=True))
-    dirty = RoomStatus.objects.filter(code="VD").first()
-    Room.objects.filter(pk__in=ids - still).update(status=dirty)
+def _release_rooms(b: Booking, user=None) -> None:
+    """
+    After check-out the rooms need cleaning: vacant dirty, with a checkout clean task for
+    housekeeping (or out of order if a ticket says so). A dorm others still share stays occupied.
+    """
+    for room in Room.objects.filter(pk__in=set(b.rooms.exclude(room=None).values_list("room", flat=True))):
+        HK.room_vacated(room, b, user)
 
 
 class ApprovalViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):

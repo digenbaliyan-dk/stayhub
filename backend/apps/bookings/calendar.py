@@ -15,7 +15,10 @@ Each row holds ``lanes``; a lane is a list of bars that do not overlap. A room
 normally has one lane; a dormitory, or the "no room yet" row, may need more.
 A bar is one booking: ``start`` is the index of its first night on screen and
 ``span`` the number of nights shown. ``state`` is hold (waiting for approval),
-booked, occupied (checked in) or departed (checked out).
+booked, occupied (checked in) or departed (checked out). A bar with state
+``blocked`` is a maintenance ticket keeping the room out of order (``ticket``
+instead of ``booking``). Each room row also has its housekeeping status
+(``status_code``: VI inspected, VC clean, VD dirty, OCC, OOO out of order).
 """
 
 from __future__ import annotations
@@ -62,6 +65,9 @@ def room_calendar(prop, start, days: int, today=None) -> dict:
     nights = [start + timedelta(days=i) for i in range(days)]
 
     held, govt_held = S.night_counts(prop, start, end)
+    blocked = S.blocked_counts(prop, start, end, today)
+    from apps.housekeeping.services import NOT_SELLABLE, VD, blocked_bars
+    blocks = blocked_bars(prop, start, end, today)
     quotas = S.active_quotas(prop)
     inventory = list(PropertyRoomCategory.objects.filter(property=prop, is_active=True, count__gt=0)
                      .select_related("room_category").order_by("room_category__display_order"))
@@ -102,7 +108,7 @@ def room_calendar(prop, start, days: int, today=None) -> dict:
         cat = prc.room_category
         free, free_govt, quota = [], [], []
         for d in nights:
-            left = prc.count - held[cat.id][d]
+            left = prc.count - held[cat.id][d] - blocked[cat.id][d]
             reserve = max(0, S.quota_rooms(quotas[cat.id], d, today) - govt_held[cat.id][d])
             free.append(max(0, left - reserve))
             free_govt.append(max(0, left))
@@ -111,12 +117,14 @@ def room_calendar(prop, start, days: int, today=None) -> dict:
             "kind": "room", "room": r.id, "label": r.room_no, "beds": r.beds,
             "status_code": r.status.code if r.status_id else "", "status_name": r.status.name if r.status_id else "",
             "status_colour": r.status.colour if r.status_id else "",
-            "out_of_order": bool(r.status_id and r.status.code in ("OOO", "BLK")),
-            "lanes": _pack(by_room.get(r.id, [])) or [[]],
+            "out_of_order": bool(r.status_id and r.status.code in NOT_SELLABLE),
+            "dirty": bool(r.status_id and r.status.code == VD),
+            "lanes": _pack(by_room.get(r.id, []) + blocks.get(r.id, [])) or [[]],
         } for r in rooms[cat.id]]
         if unassigned.get(cat.id):
             rows.append({"kind": "unassigned", "room": None, "label": "No room yet", "beds": None,
                          "status_code": "", "status_name": "", "status_colour": "", "out_of_order": False,
+                         "dirty": False,
                          "lanes": _pack(unassigned[cat.id])})
         categories.append({
             "room_category": cat.id, "code": cat.code, "short_name": cat.short_name,
