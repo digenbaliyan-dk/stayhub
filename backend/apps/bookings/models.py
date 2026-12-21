@@ -1,0 +1,210 @@
+"""
+Bookings: reservations, the rooms in them, approvals and payments.
+
+A booking belongs to one guest house, so the usual hierarchy rule applies:
+a user sees the bookings of their own unit and every unit below it.
+
+Life of a booking::
+
+    PENDING (waiting for approval) -> CONFIRMED -> CHECKED_IN -> CHECKED_OUT
+                  \\-> REJECTED        \\-> CANCELLED / NO_SHOW
+
+A booking waits for approval when it asks for something the booker may not
+give on their own: a govt or complimentary rate when the Super admin has not
+made them govt-rate eligible, or a discount above their role's limit
+(Approval limit master). Waiting bookings already hold their rooms.
+"""
+
+from __future__ import annotations
+
+import builtins
+
+from decimal import Decimal
+
+from django.conf import settings
+from django.db import models
+from django.db.models import Sum
+
+from apps.core.models import AuditModel, Level
+
+
+class Guest(AuditModel):
+    """A guest profile, shared by every guest house. Found again by mobile number."""
+
+    full_name = models.CharField(max_length=150)
+    mobile = models.CharField(max_length=15, db_index=True)
+    email = models.EmailField(blank=True)
+    id_proof_type = models.ForeignKey("geography.IdProofType", null=True, blank=True, on_delete=models.PROTECT)
+    id_proof_no = models.CharField("ID proof number", max_length=40, blank=True)
+    address = models.TextField(blank=True)
+    city = models.CharField(max_length=80, blank=True)
+    nationality = models.ForeignKey("geography.Nationality", null=True, blank=True, on_delete=models.PROTECT)
+    designation = models.CharField(max_length=120, blank=True, help_text="For govt guests, e.g. Deputy Secretary")
+    is_blocked = models.BooleanField(default=False)
+
+    MODULE = "GUESTS"
+
+    class Meta:
+        ordering = ["full_name"]
+
+    def __str__(self):
+        return f"{self.full_name} ({self.mobile})"
+
+
+class Booking(AuditModel):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Waiting for approval"
+        CONFIRMED = "CONFIRMED", "Confirmed"
+        CHECKED_IN = "CHECKED_IN", "Checked in"
+        CHECKED_OUT = "CHECKED_OUT", "Checked out"
+        CANCELLED = "CANCELLED", "Cancelled"
+        REJECTED = "REJECTED", "Rejected"
+        NO_SHOW = "NO_SHOW", "No-show"
+
+    # Statuses that hold rooms (count against availability).
+    HOLDING = (Status.PENDING, Status.CONFIRMED, Status.CHECKED_IN)
+    # Statuses that earn revenue and count as occupancy.
+    SOLD = (Status.CONFIRMED, Status.CHECKED_IN, Status.CHECKED_OUT)
+
+    booking_no = models.CharField(max_length=20, unique=True, null=True, blank=True)
+    property = models.ForeignKey("org.Property", on_delete=models.PROTECT, related_name="bookings")
+    guest = models.ForeignKey(Guest, on_delete=models.PROTECT, related_name="bookings")
+    guest_category = models.ForeignKey("guests.GuestCategory", on_delete=models.PROTECT)
+    rate_type = models.CharField(max_length=10, choices=[("public", "Public rate"), ("govt", "Govt rate"),
+                                                         ("free", "Complimentary")], default="public")
+    source = models.ForeignKey("sales_channels.BookingSource", on_delete=models.PROTECT)
+    account = models.ForeignKey("guests.Account", null=True, blank=True, on_delete=models.PROTECT,
+                                help_text="Department or company to bill, if any.")
+    govt_grade = models.ForeignKey("guests.GovtGrade", null=True, blank=True, on_delete=models.PROTECT)
+    requisition_ref = models.CharField("Requisition / letter no.", max_length=80, blank=True)
+    ota_ref = models.CharField("OTA booking reference", max_length=60, blank=True)
+    purpose = models.CharField(max_length=200, blank=True)
+    special_requests = models.TextField(blank=True)
+
+    check_in = models.DateField()
+    check_out = models.DateField()
+    adults = models.PositiveSmallIntegerField(default=1)
+    children = models.PositiveSmallIntegerField(default=0)
+    meal_plan = models.ForeignKey("tariffs.MealPlan", null=True, blank=True, on_delete=models.PROTECT)
+
+    discount_type = models.ForeignKey("tariffs.DiscountType", null=True, blank=True, on_delete=models.PROTECT)
+    discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
+
+    room_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, help_text="Before discount")
+    discount_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    extra_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0, help_text="Extra adults")
+    meal_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    tax_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    total_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.CONFIRMED, db_index=True)
+    checked_in_at = models.DateTimeField(null=True, blank=True)
+    checked_out_at = models.DateTimeField(null=True, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.ForeignKey("tariffs.CancellationReason", null=True, blank=True, on_delete=models.PROTECT)
+    cancel_note = models.CharField(max_length=200, blank=True)
+    refund_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    refund_status = models.CharField(max_length=10, blank=True, choices=[
+        ("", "None"), ("PENDING", "Waiting for approval"), ("APPROVED", "Approved"), ("REJECTED", "Rejected")])
+
+    EDIT_LEVEL = Level.DESK  # front desk staff take bookings
+    SCOPE_PATH = "property__org_unit__path"
+    MODULE = "BOOKINGS"
+
+    class Meta:
+        ordering = ["-check_in", "-id"]
+        indexes = [models.Index(fields=["property", "check_in", "check_out"])]
+
+    def __str__(self):
+        return self.booking_no or f"Booking {self.pk}"
+
+    @builtins.property  # plain @property would mean the 'property' field above
+    def nights(self) -> int:
+        return (self.check_out - self.check_in).days
+
+    @builtins.property  # plain @property would mean the 'property' field above
+    def paid_amount(self) -> Decimal:
+        rows = self.payments.values("kind").annotate(total=Sum("amount"))
+        got = {r["kind"]: r["total"] for r in rows}
+        return (got.get("PAYMENT") or Decimal(0)) - (got.get("REFUND") or Decimal(0))
+
+    @builtins.property  # plain @property would mean the 'property' field above
+    def balance(self) -> Decimal:
+        due = Decimal(0) if self.status in (self.Status.CANCELLED, self.Status.REJECTED) else self.total_amount
+        return due - self.paid_amount
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if not self.booking_no:
+            self.booking_no = f"BK{self.check_in:%y}{self.pk:06d}"
+            super().save(update_fields=["booking_no"])
+
+
+class BookingRoom(models.Model):
+    """One room (or one dorm bed) in a booking. ``room`` is chosen at check-in, or earlier."""
+
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="rooms")
+    room_category = models.ForeignKey("rooms.RoomCategory", on_delete=models.PROTECT)
+    room = models.ForeignKey("rooms.Room", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    rate = models.DecimalField(max_digits=10, decimal_places=2, help_text="Average rate per night, before discount")
+    net_rate = models.DecimalField(max_digits=10, decimal_places=2, help_text="Average rate per night after discount")
+
+    class Meta:
+        ordering = ["room_category__display_order", "id"]
+
+    def __str__(self):
+        return f"{self.booking} {self.room_category.code} {self.room or ''}".strip()
+
+
+class ApprovalRequest(models.Model):
+    """Something in a booking that needs a higher authority: govt rate, discount or refund."""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+        WITHDRAWN = "WITHDRAWN", "Withdrawn"
+
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="approvals")
+    approval_type = models.ForeignKey("users.ApprovalType", on_delete=models.PROTECT)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    reason = models.CharField(max_length=250)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True)
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    requested_at = models.DateTimeField(auto_now_add=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=250, blank=True)
+
+    EDIT_LEVEL = Level.PROPERTY  # who may decide is checked per request (rights, limits, scope)
+    SCOPE_PATH = "booking__property__org_unit__path"
+    MODULE = "APPROVALS"
+
+    class Meta:
+        ordering = ["-requested_at"]
+
+    def __str__(self):
+        return f"{self.approval_type} for {self.booking}"
+
+
+class Payment(models.Model):
+    """Money received for a booking, or refunded."""
+
+    booking = models.ForeignKey(Booking, on_delete=models.PROTECT, related_name="payments")
+    kind = models.CharField(max_length=7, choices=[("PAYMENT", "Payment"), ("REFUND", "Refund")], default="PAYMENT")
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    mode = models.ForeignKey("finance.PaymentMode", on_delete=models.PROTECT)
+    reference = models.CharField(max_length=80, blank=True)
+    received_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    SCOPE_PATH = "booking__property__org_unit__path"
+    MODULE = "BOOKINGS"
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.amount} for {self.booking}"

@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "apps.finance",
     "apps.channels",
     "apps.system",
+    "apps.bookings",
 ]
 
 MIDDLEWARE = [

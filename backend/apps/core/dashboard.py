@@ -1,16 +1,14 @@
 """
 Dashboard API: KPI tiles and chart data for the signed-in user's scope.
 
-The skeleton has no bookings yet, so occupancy, revenue and channel numbers are
-SAMPLE values generated from the real room inventory (the response says
-``"sample": true``). Properties, clusters, rooms and categories are real data
-from the masters. When the Bookings module is built, replace ``_sample_day``
-with real queries and the charts keep working unchanged.
+Every figure comes from real bookings now. A room night counts as sold when its
+booking is confirmed, checked in or checked out (waiting, cancelled, rejected
+and no-show bookings do not count). Revenue is room revenue after discount,
+before tax, which is how ADR and RevPAR are normally worked out.
 """
 
 from __future__ import annotations
 
-import hashlib
 from collections import defaultdict
 from datetime import timedelta
 
@@ -21,27 +19,12 @@ from drf_spectacular.utils import extend_schema
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from apps.bookings.models import ApprovalRequest, Booking, BookingRoom
 from apps.channels.models import BookingSource
 from apps.org.models import Property
 from apps.rooms.models import PropertyRoomCategory
 
 from .scoping import scope_queryset
-
-
-def _rand(*parts) -> float:
-    """Repeatable pseudo-random number between 0 and 1 for the given inputs."""
-    h = hashlib.sha256("|".join(map(str, parts)).encode()).digest()
-    return int.from_bytes(h[:4], "big") / 0xFFFFFFFF
-
-
-def _sample_day(prop_id: int, rooms: int, day) -> tuple[int, int]:
-    """(rooms sold, revenue in Rs) for one property on one day. Sample data."""
-    weekend = 0.12 if day.weekday() >= 4 else 0
-    season = 0.15 if day.month in (5, 6, 10, 12) else 0
-    occ = min(0.97, 0.30 + 0.35 * _rand(prop_id, day) + weekend + season)
-    sold = round(rooms * occ)
-    adr = 2200 + 1800 * _rand("adr", prop_id)
-    return sold, round(sold * adr)
 
 
 @extend_schema(responses=OpenApiTypes.OBJECT)
@@ -61,42 +44,63 @@ def dashboard_summary(request):
         .order_by("room_category__display_order")
     )
 
-    trend, by_cluster, by_prop = [], defaultdict(lambda: [0, 0, 0]), []
+    prop_ids = [p.id for p in props]
+    start = today - timedelta(days=days - 1)
+    lines = (BookingRoom.objects.filter(booking__property_id__in=prop_ids, booking__status__in=Booking.SOLD,
+                                        booking__check_in__lte=today, booking__check_out__gt=start)
+             .values_list("booking__property_id", "booking__check_in", "booking__check_out", "net_rate",
+                          "booking__source_id"))
+    sold_day, rev_day = defaultdict(int), defaultdict(float)
+    sold_prop, rev_prop = defaultdict(int), defaultdict(float)
+    rev_source = defaultdict(float)
+    for prop_id, ci, co, rate, source in lines:
+        d = max(ci, start)
+        last = min(co - timedelta(days=1), today)
+        while d <= last:
+            sold_day[d] += 1
+            rev_day[d] += float(rate)
+            rev_source[source] += float(rate)
+            if d == today:
+                sold_prop[prop_id] += 1
+                rev_prop[prop_id] += float(rate)
+            d += timedelta(days=1)
+
     total_rooms = sum(p.inventory or 0 for p in props)
+    trend = []
     for i in range(days - 1, -1, -1):
         day = today - timedelta(days=i)
-        sold = rev = 0
-        for p in props:
-            s, r = _sample_day(p.id, p.inventory or 0, day)
-            sold += s
-            rev += r
-            if i == 0:
-                c = by_cluster[str(p.cluster)]
-                c[0] += s
-                c[1] += p.inventory or 0
-                c[2] += 1
-                by_prop.append({"name": p.short_name, "cluster": str(p.cluster),
-                                "occupancy": round(100 * s / p.inventory) if p.inventory else 0, "revenue": r})
-        trend.append({"date": day.isoformat(), "revenue": rev,
-                      "occupancy": round(100 * sold / total_rooms, 1) if total_rooms else 0})
+        trend.append({"date": day.isoformat(), "revenue": round(rev_day[day]),
+                      "occupancy": round(100 * sold_day[day] / total_rooms, 1) if total_rooms else 0})
+    by_cluster, by_prop = defaultdict(lambda: [0, 0, 0]), []
+    for p in props:
+        c = by_cluster[str(p.cluster)]
+        c[0] += sold_prop[p.id]
+        c[1] += p.inventory or 0
+        c[2] += 1
+        by_prop.append({"name": p.short_name, "cluster": str(p.cluster),
+                        "occupancy": round(100 * sold_prop[p.id] / p.inventory) if p.inventory else 0,
+                        "revenue": round(rev_prop[p.id])})
 
     tonight = trend[-1]
-    sold_tonight = round(tonight["occupancy"] * total_rooms / 100)
+    sold_tonight = sold_day[today]
     month_rev = sum(t["revenue"] for t in trend)
     prev = trend[-8] if len(trend) > 7 else trend[0]
 
     channels = []
     for ch in BookingSource.objects.filter(is_active=True).order_by("name"):
-        share = 0.4 + _rand("ch", ch.code)
         channels.append({"name": ch.name, "type": ch.get_channel_type_display(), "colour": ch.colour,
-                         "commission": float(ch.commission_percent), "value": share})
-    total_share = sum(c["value"] for c in channels) or 1
-    for c in channels:
-        c["value"] = round(month_rev * c["value"] / total_share)
+                         "commission": float(ch.commission_percent), "value": round(rev_source[ch.id])})
+
+    bookings = Booking.objects.filter(property_id__in=prop_ids)
+    st = Booking.Status
+    arrivals = bookings.filter(check_in=today, status__in=[st.CONFIRMED, st.CHECKED_IN]).count()
+    departures = bookings.filter(check_out=today, status__in=[st.CHECKED_IN, st.CHECKED_OUT]).count()
+    pending = scope_queryset(ApprovalRequest.objects.filter(status=ApprovalRequest.Status.PENDING),
+                             request.user).count()
 
     return Response(
         {
-            "sample": True,
+            "sample": False,
             "scope": request.user.org_unit.name if request.user.org_unit_id else "All units",
             "kpis": {
                 "properties": len(props),
@@ -109,9 +113,9 @@ def dashboard_summary(request):
                 "revenue_period": month_rev,
                 "adr": round(tonight["revenue"] / sold_tonight) if sold_tonight else 0,
                 "revpar": round(tonight["revenue"] / total_rooms) if total_rooms else 0,
-                "pending_approvals": round(3 + 9 * _rand("appr", today, len(props))) if props else 0,
-                "arrivals_today": round(sold_tonight * 0.28),
-                "departures_today": round(sold_tonight * 0.25),
+                "pending_approvals": pending,
+                "arrivals_today": arrivals,
+                "departures_today": departures,
             },
             "trend": trend,
             "occupancy_by_cluster": [

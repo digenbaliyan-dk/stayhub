@@ -3,5 +3,7 @@ REM Starts the StayHub API and Django admin on http://localhost:8000 . Keep this
 cd /d "%~dp0\..\backend"
 call .venv\Scripts\activate.bat
 python manage.py migrate --noinput
+REM Demo computers only: loads sample bookings once (skipped when there are no demo logins).
+python manage.py seed_bookings --if-empty
 python manage.py runserver 8000
 pause

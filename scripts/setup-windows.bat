@@ -21,6 +21,7 @@ echo.
 echo [3/4] Creating the database and loading the 49 guest houses ...
 python manage.py migrate || (pause & exit /b 1)
 python manage.py seed_demo || (pause & exit /b 1)
+python manage.py seed_bookings --if-empty || (pause & exit /b 1)
 cd ..
 
 echo.
