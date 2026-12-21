@@ -36,6 +36,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing import services as B
 from apps.core.api import ScopedModelViewSet
 from apps.core.permissions import ModulePermission
 from apps.core.scoping import FULL, can_edit_model, is_super, module_access, scope_queryset
@@ -77,8 +78,11 @@ class RoomsIn(serializers.Serializer):
 
 class PaymentIn(serializers.Serializer):
     amount = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal("0.01"))
-    mode = _fk(PaymentMode, **ACTIVE)
+    # "Bill to account" happens by itself at check-out and "Online" goes through a gateway order (billing app).
+    mode = serializers.PrimaryKeyRelatedField(
+        queryset=PaymentMode.objects.filter(is_active=True).exclude(code__in=["BILLTO", "ONLINE"]))
     reference = serializers.CharField(max_length=80, required=False, allow_blank=True)
+    kind = serializers.ChoiceField(choices=["PAYMENT", "DEPOSIT"], required=False, default="PAYMENT")
 
     def validate(self, attrs):
         if attrs["mode"].needs_reference and not attrs.get("reference"):
@@ -196,7 +200,7 @@ def _actions(user, b: Booking) -> list[str]:
         out.append("no_show")
     if desk and b.status == st.CHECKED_IN:
         out.append("check_out")
-    if b.status in (st.PENDING, st.CONFIRMED, st.CHECKED_IN, st.CHECKED_OUT) and b.balance > 0:
+    if b.status in (st.PENDING, st.CONFIRMED, st.CHECKED_IN, st.CHECKED_OUT) and b.balance > B.SETTLED:
         out.append("pay")
     return out
 
@@ -243,7 +247,9 @@ def booking_detail(b: Booking, user) -> dict:
                   for ln in b.rooms.select_related("room_category", "room")],
         "approvals": [approval_row(a, user) for a in b.approvals.select_related(
             "approval_type", "requested_by", "decided_by", "booking__property", "booking__guest")],
-        "payments": [{"id": p.id, "kind": p.kind, "amount": p.amount, "mode_name": p.mode.name,
+        "bill_total": b.bill_total, "deposit_held": b.deposit_held,
+        "payments": [{"id": p.id, "kind": p.kind, "kind_name": p.get_kind_display(), "amount": p.amount,
+                      "mode_name": p.mode.name, "receipt_no": p.receipt_no, "adjustment": p.adjustment,
                       "reference": p.reference, "created_at": p.created_at,
                       "received_by_name": p.received_by.get_full_name() if p.received_by_id else ""}
                      for p in b.payments.select_related("mode", "received_by")],
@@ -351,7 +357,8 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
             "accounts": rows(Account.objects.filter(**ACTIVE).select_related("type"), "govt_grade_id"),
             "govt_grades": rows(GovtGrade.objects.filter(**ACTIVE), "max_nights", "max_rooms", "rate_type"),
             "id_proof_types": rows(IdProofType.objects.filter(**ACTIVE)),
-            "payment_modes": rows(PaymentMode.objects.filter(**ACTIVE), "needs_reference"),
+            "payment_modes": rows(PaymentMode.objects.filter(**ACTIVE).exclude(code__in=["BILLTO", "ONLINE"]),
+                                  "needs_reference"),
             "cancellation_reasons": rows(CancellationReason.objects.filter(**ACTIVE), "full_refund"),
             "my_limits": {"govt_rate_eligible": bool(is_super(u) or u.govt_rate_eligible),
                           "discount_percent": S.own_discount_limit(u)},
@@ -454,8 +461,8 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         S.create_approvals(b, user, needed)
         adv = d.get("advance")
         if adv:
-            Payment.objects.create(booking=b, amount=adv["amount"], mode=adv["mode"],
-                                   reference=adv.get("reference", ""), received_by=user)
+            B.record_payment(b, adv.get("kind", "PAYMENT"), adv["amount"], adv["mode"], user,
+                             reference=adv.get("reference", ""), note="Advance with the booking")
         return Response(booking_detail(b, user), status=status.HTTP_201_CREATED)
 
     @extend_schema(request=ModifyIn, responses=OpenApiTypes.OBJECT)
@@ -571,6 +578,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         b.checked_in_at = timezone.now()
         b.updated_by = user
         b.save()
+        B.post_stay_charges(b, user)  # the booked nights, extra adults and meals go on the folio
         return Response(booking_detail(b, user))
 
     @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
@@ -582,17 +590,32 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         user = request.user
         if b.status != Booking.Status.CHECKED_IN:
             raise ValidationError({"detail": "Only a checked-in guest can check out."})
+        B.ensure_stay_charges(b)
         if request.data.get("payment"):
             s = PaymentIn(data=request.data["payment"])
             s.is_valid(raise_exception=True)
-            Payment.objects.create(booking=b, received_by=user, **s.validated_data)
-        if b.balance > 0 and not b.account_id:
-            raise ValidationError({"payment": f"Collect the balance of Rs {b.balance:,.2f} before check-out, "
-                                              "or bill it to a department or company account."})
+            p = s.validated_data
+            B.record_payment(b, "PAYMENT", p["amount"], p["mode"], user, reference=p.get("reference", ""))
+        if b.deposit_held > 0:
+            # The security deposit pays what is left of the bill; the rest goes back to the guest.
+            B.return_deposit(b, user, adjust=request.data.get("deposit", "adjust") != "return")
+        if b.balance > B.SETTLED:
+            if not b.account_id:
+                raise ValidationError({"payment": f"Collect the balance of Rs {b.balance:,.2f} before check-out, "
+                                                  "or bill it to a department or company account."})
+            acc = b.account
+            if acc.credit_limit:
+                owed = B.account_outstanding(acc)
+                if owed + b.balance > acc.credit_limit:
+                    raise ValidationError({"payment": f"{acc.name} already owes Rs {owed:,.0f}; this bill takes it "
+                                                      f"over its credit limit of Rs {acc.credit_limit:,.0f}. Collect "
+                                                      "payment, or ask Accounts to raise the limit."})
         b.status = Booking.Status.CHECKED_OUT
         b.checked_out_at = timezone.now()
         b.updated_by = user
         b.save()
+        if not B.active_invoice(b) and b.charges.filter(is_void=False, invoice=None).exists():
+            B.issue_invoice(b, user)
         _release_rooms(b)
         return Response(booking_detail(b, user))
 
@@ -619,15 +642,17 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
             raise ValidationError({"detail": "This booking takes no more payments."})
         s = PaymentIn(data=request.data)
         s.is_valid(raise_exception=True)
-        Payment.objects.create(booking=b, received_by=request.user, **s.validated_data)
+        p = s.validated_data
+        B.record_payment(b, p.get("kind", "PAYMENT"), p["amount"], p["mode"], request.user,
+                         reference=p.get("reference", ""))
         return Response(booking_detail(b, request.user), status=status.HTTP_201_CREATED)
 
 
 def _refund(b: Booking, amount, user):
     first = b.payments.filter(kind="PAYMENT").select_related("mode").first()
     mode = first.mode if first else PaymentMode.objects.filter(code="CASH").first()
-    Payment.objects.create(booking=b, kind="REFUND", amount=amount, mode=mode, received_by=user,
-                           reference="Refund on cancellation")
+    note = "Refund on cancellation" if b.status == Booking.Status.CANCELLED else "Refund of money paid over the bill"
+    B.record_payment(b, "REFUND", amount, mode, user, note=note)
 
 
 def _assign_rooms(b: Booking, wanted: dict[int, int]) -> None:

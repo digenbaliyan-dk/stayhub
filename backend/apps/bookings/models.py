@@ -25,6 +25,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.db import models
 from django.db.models import Sum
+from django.utils import timezone
 
 from apps.core.models import ActiveModel, AuditModel, Level
 
@@ -123,16 +124,44 @@ class Booking(AuditModel):
     def nights(self) -> int:
         return (self.check_out - self.check_in).days
 
+    def _sums(self) -> dict:
+        rows = self.payments.values("kind").annotate(total=Sum("amount"))
+        return {r["kind"]: r["total"] or Decimal(0) for r in rows}
+
     @builtins.property  # plain @property would mean the 'property' field above
     def paid_amount(self) -> Decimal:
-        rows = self.payments.values("kind").annotate(total=Sum("amount"))
-        got = {r["kind"]: r["total"] for r in rows}
-        return (got.get("PAYMENT") or Decimal(0)) - (got.get("REFUND") or Decimal(0))
+        """Money paid towards the bill (payments less refunds). A security deposit is not counted."""
+        got = self._sums()
+        return got.get("PAYMENT", Decimal(0)) - got.get("REFUND", Decimal(0))
+
+    @builtins.property  # plain @property would mean the 'property' field above
+    def deposit_held(self) -> Decimal:
+        """Security deposit taken and not yet returned or adjusted."""
+        got = self._sums()
+        return got.get("DEPOSIT", Decimal(0)) - got.get("DEP_RET", Decimal(0))
+
+    @builtins.property  # plain @property would mean the 'property' field above
+    def bill_total(self) -> Decimal:
+        """
+        What the guest (or the billed account) owes in all.
+
+        Once a tax invoice is issued, its total. Once the guest has checked in, the folio
+        (room nights plus extra charges). Before that, the booking's quoted total.
+        """
+        inv = self.invoices.filter(doc_type="INV", status="ISSUED").first()
+        if inv is not None:
+            return inv.total_amount
+        if self.status in (self.Status.CHECKED_IN, self.Status.CHECKED_OUT):
+            got = self.charges.filter(is_void=False).aggregate(t=Sum("total"))["t"]
+            if got is not None:
+                return got
+        if self.status in (self.Status.CANCELLED, self.Status.REJECTED):
+            return Decimal(0)
+        return self.total_amount
 
     @builtins.property  # plain @property would mean the 'property' field above
     def balance(self) -> Decimal:
-        due = Decimal(0) if self.status in (self.Status.CANCELLED, self.Status.REJECTED) else self.total_amount
-        return due - self.paid_amount
+        return self.bill_total - self.paid_amount
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
@@ -191,13 +220,32 @@ class ApprovalRequest(models.Model):
 
 
 class Payment(models.Model):
-    """Money received for a booking, or refunded."""
+    """
+    Money in or out for a booking. Every row gets a receipt (or refund voucher) number.
+
+    PAYMENT    paid towards the bill (advance, part payment, settlement, department cheque)
+    REFUND     paid back from the bill (cancellation or over-payment)
+    DEPOSIT    refundable security deposit; held, not counted towards the bill
+    DEP_RET    deposit given back, or moved onto the bill (then ``adjustment`` is set and a PAYMENT row
+               of the same amount is made)
+    """
+
+    KINDS = [("PAYMENT", "Payment"), ("REFUND", "Refund"), ("DEPOSIT", "Security deposit"),
+             ("DEP_RET", "Deposit returned")]
+    MONEY_IN = ("PAYMENT", "DEPOSIT")
 
     booking = models.ForeignKey(Booking, on_delete=models.PROTECT, related_name="payments")
-    kind = models.CharField(max_length=7, choices=[("PAYMENT", "Payment"), ("REFUND", "Refund")], default="PAYMENT")
+    kind = models.CharField(max_length=7, choices=KINDS, default="PAYMENT")
     amount = models.DecimalField(max_digits=12, decimal_places=2)
     mode = models.ForeignKey("finance.PaymentMode", on_delete=models.PROTECT)
     reference = models.CharField(max_length=80, blank=True)
+    receipt_no = models.CharField("Receipt / voucher no.", max_length=20, blank=True, db_index=True)
+    business_date = models.DateField(default=timezone.localdate, db_index=True,
+                                     help_text="The day this counts in the daily cash report.")
+    bank_account = models.ForeignKey("finance.BankAccount", null=True, blank=True, on_delete=models.PROTECT,
+                                     help_text="Where the money goes: a head office or a guest house account.")
+    adjustment = models.BooleanField(default=False, help_text="Deposit moved onto the bill; no money changed hands.")
+    note = models.CharField(max_length=200, blank=True)
     received_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -205,10 +253,14 @@ class Payment(models.Model):
     MODULE = "BOOKINGS"
 
     class Meta:
-        ordering = ["created_at"]
+        ordering = ["created_at", "id"]
 
     def __str__(self):
         return f"{self.get_kind_display()} {self.amount} for {self.booking}"
+
+    @builtins.property
+    def signed_amount(self) -> Decimal:
+        return self.amount if self.kind in self.MONEY_IN else -self.amount
 
 
 class GovtQuota(ActiveModel):

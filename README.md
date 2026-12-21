@@ -26,7 +26,11 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Bookings** | Make, change and cancel bookings with live room availability, public / govt / complimentary rates from the rate card, GST, meals and discounts. Govt rates and big discounts wait for approval. Check-in gives real rooms; check-out settles the bill. |
 | **Approvals** | Govt rate, discount and refund requests go to whoever the Super admin allowed, within the role's limits. |
 | **Room calendar and govt quota** | A room-by-night chart per guest house (click to book or open a booking), and rooms the Super admin keeps for govt bookings. |
-| **Tests** | 38 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Front desk & billing** | The guest folio: room nights go on it at check-in, the desk adds food, laundry, taxi and other charges, each with its own GST from the tax masters. Payments (cash, card, UPI, cheque, bank), refundable security deposits, refunds (with approval above the role's limit) and an online-payment placeholder that uses the guest house's own gateway or the central one. Every payment gets a receipt number. |
+| **GST invoices** | At check-out a numbered tax invoice (e.g. `INV/SUKHAT/00012`, within GST's 16-character limit) is made for the guest or for the department / company on the booking, with a printable PDF. Accounts cancels a wrong invoice with a credit note. |
+| **Department credit** | What each department or company owes, aged 0-30 / 31-60 / 61-90 / 90+ days, credit limits checked at check-out, and their payments shared over their bills. |
+| **Daily cash report** | Money in and out of a guest house for one day, by payment mode and by cashier, plus the invoices and GST of the day. Printable. |
+| **Tests** | 50 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -64,6 +68,10 @@ Both should print a version number.
 3. Sign in with one of the demo accounts below.
 
 To stop StayHub, close the two black windows.
+
+### Updating from an earlier ZIP
+
+Unzip the new ZIP over the old folder (keep `backend\db.sqlite3` and `backend\.venv`), then start StayHub as usual. `start-backend.bat` installs any new Python package and updates the database by itself. Then run `npm install` once in the `frontend` folder (or run `setup-windows.bat` again, which does both).
 
 ### Demo accounts
 

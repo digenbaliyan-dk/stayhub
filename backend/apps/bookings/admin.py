@@ -35,7 +35,7 @@ class PaymentInline(admin.TabularInline):
     model = Payment
     extra = 0
     can_delete = False
-    readonly_fields = ("kind", "amount", "mode", "reference", "received_by", "created_at")
+    readonly_fields = ("receipt_no", "kind", "amount", "mode", "reference", "business_date", "received_by", "created_at")
 
     def has_add_permission(self, request, obj=None):
         return False

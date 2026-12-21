@@ -13,6 +13,11 @@ StayHub web addresses.
     /api/bookings/calendar/ room calendar: rooms by night for one guest house
     /api/govt-quotas/       rooms kept for govt bookings (Super admin sets them)
     /api/approvals/         govt rate, discount and refund requests waiting for a decision
+    /api/folios/            front desk billing: folio charges, payments, deposits, refunds, invoice
+    /api/invoices/          GST invoices and credit notes, with printable PDFs
+    /api/payments/<id>/receipt/   printable receipt or refund voucher
+    /api/credit/            what departments and companies owe; /api/credit/settle/ records their payment
+    /api/cash-report/       daily cash report of a guest house
     /api/docs/              interactive API documentation (Swagger)
 """
 
@@ -28,6 +33,8 @@ from rest_framework.response import Response
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from apps.billing.api import (FolioViewSet, GatewayOrderViewSet, InvoiceViewSet, PaymentViewSet, cash_report,
+                              credit_outstanding, credit_settle)
 from apps.bookings.api import ApprovalViewSet, BookingViewSet, GovtQuotaViewSet
 from apps.core.api import register_app_masters
 from apps.core.dashboard import dashboard_summary
@@ -45,6 +52,10 @@ router.register("properties", PropertyViewSet, basename="properties")
 router.register("bookings", BookingViewSet, basename="bookings")
 router.register("approvals", ApprovalViewSet, basename="approvals")
 router.register("govt-quotas", GovtQuotaViewSet, basename="govt-quotas")
+router.register("folios", FolioViewSet, basename="folios")
+router.register("gateway-orders", GatewayOrderViewSet, basename="gateway-orders")
+router.register("invoices", InvoiceViewSet, basename="invoices")
+router.register("payments", PaymentViewSet, basename="payments")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",
@@ -66,6 +77,8 @@ def health(request):
 
 
 dashboard_summary.cls.module = "DASHBOARD"
+for view in (credit_outstanding, credit_settle, cash_report):
+    view.cls.module = None  # these check Front desk / Accounts / Corporate rights themselves
 health.cls.permission_classes = []
 health.cls.authentication_classes = []
 
@@ -77,6 +90,9 @@ urlpatterns = [
     path("api/auth/me/", me),
     path("api/dashboard/summary/", dashboard_summary),
     path("api/masters/", masters_catalogue),
+    path("api/credit/", credit_outstanding),
+    path("api/credit/settle/", credit_settle),
+    path("api/cash-report/", cash_report),
     path("api/", include(router.urls)),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),
