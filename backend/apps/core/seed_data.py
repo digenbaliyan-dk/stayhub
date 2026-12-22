@@ -151,4 +151,10 @@ GUEST_CATEGORIES = [("GOVT_DUTY", "Govt on duty", True, True, "govt"),
                     ("SENIOR", "Senior citizen", True, False, "public"),
                     ("STAFF", "Staff", True, False, "free")]
 
+NIGHT_AUDIT_SETTINGS = [
+    ("night_audit_from", "21:00", "Earliest time a guest house can close the day on the day itself"),
+    ("night_audit_cutoff", "06:00", "Until this time, entries after midnight count on the day before if it is not "
+                                    "closed yet"),
+]
+
 MODULE_LIST_NOTE = "see apps/core/menu.py"

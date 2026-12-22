@@ -27,6 +27,7 @@ from apps.billing import services as B
 from apps.billing.models import FolioCharge, Invoice
 from apps.bookings.models import Booking, BookingRoom
 from apps.core.scoping import FULL, can_view as module_view, is_super, module_access, user_level
+from apps.nightaudit.dates import posting_date
 from apps.org.models import Property
 
 from .models import (DiningTable, KitchenTicket, MenuItem, MenuItemHere, Order, OrderItem, RestaurantBill,
@@ -171,7 +172,7 @@ def send_to_kitchen(order: Order, lines: list[dict], user) -> KitchenTicket:
 def open_order(prop, kind: str, lines: list[dict], user, table: DiningTable | None = None, booking_id=None,
                room_id=None, customer_name: str = "", note: str = "", day: date | None = None) -> Order:
     _lock_property(prop)
-    o = Order(property=prop, date=day or timezone.localdate(), kind=kind, customer_name=customer_name[:120],
+    o = Order(property=prop, date=day or posting_date(prop), kind=kind, customer_name=customer_name[:120],
               note=note[:200], created_by=user, updated_by=user)
     if kind == Order.Kind.TABLE:
         if table is None or table.property_id != prop.id or not table.is_active:
@@ -250,7 +251,8 @@ def _need_items(order: Order) -> dict:
 
 
 @transaction.atomic
-def pay_order(order: Order, payments: list[dict], user, buyer_name: str = "", buyer_gstin: str = "") -> RestaurantBill:
+def pay_order(order: Order, payments: list[dict], user, buyer_name: str = "", buyer_gstin: str = "",
+              day: date | None = None) -> RestaurantBill:
     """Make the numbered GST bill and record how it was paid ({mode, amount, reference}, one or more)."""
     t = _need_items(order)
     paid = sum((p["amount"] for p in payments), ZERO)
@@ -258,10 +260,12 @@ def pay_order(order: Order, payments: list[dict], user, buyer_name: str = "", bu
     if abs(paid - t["total"]) > B.SETTLED:
         raise ValidationError({"payments": f"The bill is Rs {t['total']:,.2f} but the payments add up to "
                                            f"Rs {paid:,.2f}."})
-    no, fy = B.next_number(order.property, "RST", order.date)
+    counts_on = day or posting_date(order.property)
+    day = day or timezone.localdate()  # the bill carries the real date, whatever the business date
+    no, fy = B.next_number(order.property, "RST", day)
     seller, address, gstin, _, _ = B._seller(order.property)
     bill = RestaurantBill.objects.create(
-        order=order, property=order.property, number=no, financial_year=fy, date=order.date, seller_name=seller,
+        order=order, property=order.property, number=no, financial_year=fy, date=day, seller_name=seller,
         seller_address=address, seller_gstin=gstin, buyer_name=(buyer_name or order.customer_name)[:150],
         buyer_gstin=buyer_gstin, sac=t["sac"], taxable_amount=t["taxable"], cgst_percent=t["cgst_percent"],
         sgst_percent=t["sgst_percent"], cgst_amount=t["cgst"], sgst_amount=t["sgst"], total_amount=t["total"],
@@ -269,7 +273,7 @@ def pay_order(order: Order, payments: list[dict], user, buyer_name: str = "", bu
     for p in payments:
         RestaurantPayment.objects.create(
             bill=bill, amount=p["amount"], mode=p["mode"], reference=p.get("reference", ""),
-            business_date=order.date, received_by=user,
+            business_date=counts_on, received_by=user,
             bank_account=B.settlement_account(order.property, p["mode"]))
     _close(order, Order.Settled.PAID, user)
     return bill
@@ -321,7 +325,7 @@ def undo_closed(order: Order, user, reason: str) -> None:
         raise ValidationError({"detail": "Only a closed order can be cancelled here."})
     if not reason:
         raise ValidationError({"reason": "Say why it is cancelled."})
-    today = timezone.localdate()
+    today, counts_on = timezone.localdate(), posting_date(order.property)
     if order.settled_as == Order.Settled.PAID:
         bill = RestaurantBill.objects.select_for_update().get(order=order)
         bill.credit_note_no, _ = B.next_number(order.property, "CRN", today)
@@ -330,7 +334,7 @@ def undo_closed(order: Order, user, reason: str) -> None:
         bill.save()
         for p in list(bill.payments.filter(kind="PAYMENT")):
             RestaurantPayment.objects.create(bill=bill, kind="REFUND", amount=p.amount, mode=p.mode,
-                                             reference=p.reference, business_date=today, received_by=user,
+                                             reference=p.reference, business_date=counts_on, received_by=user,
                                              bank_account=p.bank_account)
     elif order.settled_as == Order.Settled.ROOM:
         Booking.objects.select_for_update().get(pk=order.booking_id)

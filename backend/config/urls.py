@@ -22,6 +22,8 @@ StayHub web addresses.
                             lost and found (see apps/housekeeping/api.py)
     /api/restaurant/...     food orders, kitchen tickets, restaurant bills, menu and tables
                             (see apps/restaurant/api.py)
+    /api/night-audit/...    close the business day: checks, cash count, day-end report
+                            (see apps/nightaudit/api.py)
     /api/docs/              interactive API documentation (Swagger)
 """
 
@@ -44,6 +46,7 @@ from apps.core.api import register_app_masters
 from apps.housekeeping.api import HKRoomViewSet, LinenViewSet, LostFoundViewSet, TaskViewSet, TicketViewSet
 from apps.core.dashboard import dashboard_summary
 from apps.core.scoping import can_view
+from apps.nightaudit.api import NightAuditViewSet
 from apps.org.api import PropertyViewSet
 from apps.restaurant.api import (KitchenViewSet, MenuViewSet, OrderViewSet, RestaurantBillViewSet,
                                  TableViewSet)
@@ -73,6 +76,8 @@ router.register("restaurant/kitchen", KitchenViewSet, basename="rst-kitchen")
 router.register("restaurant/bills", RestaurantBillViewSet, basename="rst-bills")
 router.register("restaurant/menu", MenuViewSet, basename="rst-menu")
 router.register("restaurant/tables", TableViewSet, basename="rst-tables")
+
+router.register("night-audit", NightAuditViewSet, basename="night-audit")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",

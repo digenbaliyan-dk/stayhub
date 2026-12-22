@@ -356,6 +356,9 @@ class Command(BaseCommand):
                                        "Business date changes at night audit")]:
             upsert(GeneralSetting, {"key": key}, value=value, value_type=typ, description=desc,
                    property_overridable=key.startswith("default_"))
+        for key, value, desc in D.NIGHT_AUDIT_SETTINGS:  # kept if the Super admin has changed them
+            GeneralSetting.objects.get_or_create(key=key, defaults={"value": value, "value_type": "time",
+                                                                    "description": desc})
         for kind in ["sms", "whatsapp", "email", "tally", "state_accounts", "channel_manager"]:
             upsert(IntegrationSetting, {"kind": kind}, is_active=False)
         for code, name, typ in [("INV-EN", "Tax invoice", "invoice"), ("RCP-EN", "Receipt", "receipt"),

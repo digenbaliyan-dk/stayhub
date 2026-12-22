@@ -18,7 +18,7 @@ from django.utils import timezone
 from apps.core.scoping import FULL, is_super, module_access, scope_queryset, user_level
 from apps.finance.models import TaxRule
 from apps.rooms.models import PropertyRoomCategory, RoomCategory
-from apps.tariffs.models import BookingRule, CancellationPolicy, ExtraBedPolicy, Tariff
+from apps.tariffs.models import BookingRule, CancellationPolicy, CancellationReason, ExtraBedPolicy, Tariff
 from apps.users.models import ApprovalLimit, ApprovalType
 
 from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota
@@ -412,6 +412,14 @@ def after_decision(booking: Booking) -> None:
         elif all(r.status == ApprovalRequest.Status.APPROVED for r in stay):
             booking.status = Booking.Status.CONFIRMED
             booking.save(update_fields=["status", "updated_at"])
+
+
+def mark_no_show(booking: Booking, user) -> None:
+    """The guest never came: free the rooms. Money already paid stays on the booking."""
+    booking.status = Booking.Status.NO_SHOW
+    booking.cancel_reason = CancellationReason.objects.filter(code="NOSHOW").first()
+    booking.updated_by = user
+    booking.save()
 
 
 # Cancellation --------------------------------------------------------------------------------

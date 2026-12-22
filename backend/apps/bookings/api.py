@@ -45,6 +45,7 @@ from apps.finance.models import PaymentMode
 from apps.geography.models import IdProofType
 from apps.guests.models import Account, GovtGrade, GuestCategory
 from apps.housekeeping import services as HK
+from apps.nightaudit.dates import hotel_night
 from apps.org.models import Property
 from apps.restaurant.services import open_orders_of
 from apps.rooms.models import PropertyRoomCategory, Room, RoomCategory
@@ -196,7 +197,7 @@ def _actions(user, b: Booking) -> list[str]:
     out = []
     if b.status in (st.PENDING, st.CONFIRMED):
         out += ["modify", "cancel"]
-    if desk and b.status == st.CONFIRMED and b.check_in <= today < b.check_out:
+    if desk and b.status == st.CONFIRMED and any(b.check_in <= d < b.check_out for d in {today, hotel_night()}):
         out.append("check_in")
     if desk and b.status == st.CONFIRMED and b.check_in < today:
         out.append("no_show")
@@ -564,7 +565,8 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         today = timezone.localdate()
         if b.status != Booking.Status.CONFIRMED:
             raise ValidationError({"detail": f"This booking is {b.get_status_display().lower()}, not confirmed."})
-        if not (b.check_in <= today < b.check_out):
+        # A guest who arrives after midnight is still last night's arrival (until the night audit cut-off).
+        if not any(b.check_in <= d < b.check_out for d in {today, hotel_night()}):
             raise ValidationError({"detail": f"Check-in is for {b.check_in:%d %b %Y}. Change the dates first."})
         g = b.guest
         if request.data.get("id_proof_no"):
@@ -634,10 +636,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         b = self.get_object()
         if b.status != Booking.Status.CONFIRMED or b.check_in >= timezone.localdate():
             raise ValidationError({"detail": "Only a confirmed booking whose check-in day has passed is a no-show."})
-        b.status = Booking.Status.NO_SHOW
-        b.cancel_reason = CancellationReason.objects.filter(code="NOSHOW").first()
-        b.updated_by = request.user
-        b.save()
+        S.mark_no_show(b, request.user)
         return Response(booking_detail(b, request.user))
 
     @extend_schema(request=PaymentIn, responses=OpenApiTypes.OBJECT)

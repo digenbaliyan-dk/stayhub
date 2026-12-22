@@ -20,6 +20,7 @@ from decimal import Decimal
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from apps.core.models import Level
 
@@ -84,7 +85,9 @@ class Invoice(models.Model):
     doc_type = models.CharField(max_length=3, choices=DOC_TYPES, default="INV")
     number = models.CharField(max_length=20, help_text="At most 16 characters, unique in the financial year (GST rule 46).")
     financial_year = models.ForeignKey("org.FinancialYear", on_delete=models.PROTECT)
-    date = models.DateField()
+    date = models.DateField(help_text="The calendar date printed on it.")
+    business_date = models.DateField(default=timezone.localdate, db_index=True,
+                                     help_text="The day this counts in the cash report and night audit.")
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.ISSUED, db_index=True)
     cancels = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="credit_notes",
                                 help_text="For a credit note: the invoice it cancels.")

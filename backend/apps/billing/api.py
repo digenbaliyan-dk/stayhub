@@ -285,8 +285,8 @@ class FolioViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
     def _locked(self):
         """The booking, locked so two desks cannot post against it at the same moment."""
         b = self.get_object()
-        return Booking.objects.select_for_update().select_related("property", "guest", "guest_category",
-                                                                  "account").get(pk=b.pk)
+        return Booking.objects.select_for_update(of=("self",)).select_related(
+            "property", "guest", "guest_category", "account").get(pk=b.pk)
 
     @extend_schema(request=ChargeIn, responses=OpenApiTypes.OBJECT)
     @action(detail=True, methods=["post"])
