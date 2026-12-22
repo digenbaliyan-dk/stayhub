@@ -40,7 +40,7 @@ export type Charge = {
   sgst_percent: Money;
   tax_amount: Money;
   total: Money;
-  source: "STAY" | "DESK";
+  source: "STAY" | "DESK" | "REST";
   is_void: boolean;
   void_reason: string;
   invoice: number | null;
@@ -148,8 +148,9 @@ export type CashReport = {
   totals: { received: Money; deposits: Money; refunds: Money; deposits_returned: Money; net: Money };
   cash_in_hand: Money;
   cashiers: { name: string; cash: Money; other: Money }[];
-  entries: { id: number; time: string; receipt_no: string; kind: PaymentKind; kind_name: string; mode: string; amount: Money; signed_amount: Money; reference: string; adjustment: boolean; booking: number; booking_no: string; guest_name: string; property_name: string; received_by_name: string }[];
+  entries: { id: number | string; time: string; receipt_no: string; kind: PaymentKind; kind_name: string; mode: string; amount: Money; signed_amount: Money; reference: string; adjustment: boolean; booking: number | null; booking_no: string; guest_name: string; property_name: string; received_by_name: string }[];
   invoices: { count: number; taxable: Money; cgst: Money; sgst: Money; total: Money; billed_to_accounts: Money; credit_notes: number; credit_notes_total: Money };
+  restaurant: { count: number; taxable: Money; cgst: Money; sgst: Money; total: Money; credit_notes: number; credit_notes_total: Money };
 };
 
 export const KIND_TONE: Record<PaymentKind, "green" | "red" | "blue" | "amber"> = {

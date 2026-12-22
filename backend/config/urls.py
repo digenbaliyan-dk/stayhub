@@ -20,6 +20,8 @@ StayHub web addresses.
     /api/cash-report/       daily cash report of a guest house
     /api/housekeeping/...   room status board, cleaning tasks, inspection, maintenance tickets, linen,
                             lost and found (see apps/housekeeping/api.py)
+    /api/restaurant/...     food orders, kitchen tickets, restaurant bills, menu and tables
+                            (see apps/restaurant/api.py)
     /api/docs/              interactive API documentation (Swagger)
 """
 
@@ -43,6 +45,8 @@ from apps.housekeeping.api import HKRoomViewSet, LinenViewSet, LostFoundViewSet,
 from apps.core.dashboard import dashboard_summary
 from apps.core.scoping import can_view
 from apps.org.api import PropertyViewSet
+from apps.restaurant.api import (KitchenViewSet, MenuViewSet, OrderViewSet, RestaurantBillViewSet,
+                                 TableViewSet)
 from apps.users.api import UserViewSet, me
 
 admin.site.site_header = "StayHub administration"
@@ -64,6 +68,11 @@ router.register("housekeeping/tasks", TaskViewSet, basename="hk-tasks")
 router.register("housekeeping/tickets", TicketViewSet, basename="hk-tickets")
 router.register("housekeeping/linen", LinenViewSet, basename="hk-linen")
 router.register("housekeeping/lost-found", LostFoundViewSet, basename="hk-lost-found")
+router.register("restaurant/orders", OrderViewSet, basename="rst-orders")
+router.register("restaurant/kitchen", KitchenViewSet, basename="rst-kitchen")
+router.register("restaurant/bills", RestaurantBillViewSet, basename="rst-bills")
+router.register("restaurant/menu", MenuViewSet, basename="rst-menu")
+router.register("restaurant/tables", TableViewSet, basename="rst-tables")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",

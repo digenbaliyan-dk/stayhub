@@ -111,7 +111,7 @@ export default function FolioPage() {
                     <td className="tabular px-5 py-2.5 text-right font-semibold">{inr2(c.total)}</td>
                     {editable && (
                       <td className="pr-3">
-                        {!c.is_void && !c.invoice && (
+                        {!c.is_void && !c.invoice && c.source !== "REST" && (
                           <button title="Remove this charge" className="rounded-lg p-1 text-mute hover:bg-red-50 hover:text-bad" onClick={() => setDialog({ void: c })}>
                             <X className="h-4 w-4" />
                           </button>

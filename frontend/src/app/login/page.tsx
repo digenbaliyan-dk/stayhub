@@ -18,6 +18,7 @@ const DEMO = [
   ["fd.sukhatal", "Front desk", "L5 TRH Sukhatal"],
   ["hk.sukhatal", "Housekeeping", "L5 TRH Sukhatal"],
   ["hks.sukhatal", "Housekeeping supervisor", "L5 TRH Sukhatal"],
+  ["rs.sukhatal", "Restaurant staff", "L5 TRH Sukhatal"],
 ];
 
 export default function LoginPage() {

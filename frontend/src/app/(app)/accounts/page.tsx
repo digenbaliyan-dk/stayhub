@@ -4,6 +4,7 @@ import { Landmark, Search } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
+import { RestaurantBills } from "@/components/restaurant/sales";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +14,7 @@ import { Input, Select } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import { type Page, api, openPdf } from "@/lib/api";
 import type { CreditAccount, InvoiceRow } from "@/lib/billing";
-import { type Options, fmtDate } from "@/lib/bookings";
+import { type Options, fmtDate, toISO } from "@/lib/bookings";
 import { useApi } from "@/lib/useApi";
 import { cn, inr2 } from "@/lib/utils";
 
@@ -21,21 +22,26 @@ type Credit = { accounts: CreditAccount[]; totals: Record<string, number | strin
 
 /** Accounts & tax: invoice register and what departments / companies owe. */
 export default function AccountsPage() {
-  const [tab, setTab] = useState<"invoices" | "credit">("invoices");
+  const [tab, setTab] = useState<"invoices" | "restaurant" | "credit">("invoices");
   return (
     <div>
       <PageTitle title="Accounts & tax" subtitle="GST invoices and credit notes of every guest house in your area, and department credit." />
       <div className="mb-4 flex gap-1.5">
-        {([["invoices", "Invoices"], ["credit", "Department credit"]] as const).map(([k, label]) => (
+        {([["invoices", "Invoices"], ["restaurant", "Restaurant bills"], ["credit", "Department credit"]] as const).map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)}
             className={cn("rounded-full border px-3.5 py-1.5 text-sm font-medium transition", tab === k ? "border-acc bg-acc text-white" : "border-line bg-card text-mute hover:text-ink")}>
             {label}
           </button>
         ))}
       </div>
-      {tab === "invoices" ? <Invoices /> : <CreditTab />}
+      {tab === "invoices" ? <Invoices /> : tab === "restaurant" ? <FoodBills /> : <CreditTab />}
     </div>
   );
+}
+
+function FoodBills() {
+  const opts = useApi<Options>("/api/bookings/options/");
+  return <RestaurantBills properties={opts.data?.properties ?? []} today={toISO(new Date())} />;
 }
 
 function Invoices() {

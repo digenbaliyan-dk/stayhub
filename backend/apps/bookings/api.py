@@ -46,6 +46,7 @@ from apps.geography.models import IdProofType
 from apps.guests.models import Account, GovtGrade, GuestCategory
 from apps.housekeeping import services as HK
 from apps.org.models import Property
+from apps.restaurant.services import open_orders_of
 from apps.rooms.models import PropertyRoomCategory, Room, RoomCategory
 from apps.tariffs.models import CancellationReason, DiscountType, MealPlan
 
@@ -591,6 +592,11 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         user = request.user
         if b.status != Booking.Status.CHECKED_IN:
             raise ValidationError({"detail": "Only a checked-in guest can check out."})
+        Booking.objects.select_for_update().get(pk=b.pk)  # no restaurant order may be posted meanwhile
+        unbilled = open_orders_of(b)
+        if unbilled:
+            raise ValidationError({"detail": f"Restaurant order {', '.join(o.order_no for o in unbilled)} is still "
+                                             "open for this guest. Bill it or cancel it under Restaurant first."})
         B.ensure_stay_charges(b)
         if request.data.get("payment"):
             s = PaymentIn(data=request.data["payment"])

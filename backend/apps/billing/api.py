@@ -48,6 +48,7 @@ from apps.core.scoping import FULL, can_view, is_super, module_access, scope_que
 from apps.finance.models import ChargeHead, PaymentMode
 from apps.guests.models import Account
 from apps.org.models import Property
+from apps.restaurant.models import RestaurantBill, RestaurantPayment
 
 from . import services as S
 from .models import FolioCharge, GatewayOrder, Invoice
@@ -312,6 +313,9 @@ class FolioViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.Ge
             raise ValidationError({"charge": "No such charge on this folio."})
         if c.source == FolioCharge.Source.STAY and user_level(request.user) > 4:
             raise PermissionDenied("Only the guest house manager or above may remove a room night.")
+        if c.source == FolioCharge.Source.RESTAURANT:
+            raise ValidationError({"detail": "This is a restaurant order. Cancel it under Restaurant > Bills, so the "
+                                             "restaurant's sales stay right."})
         S.void_charge(c, request.user, str(request.data.get("reason", "")).strip())
         return Response(folio_detail(b, request.user))
 
@@ -552,6 +556,8 @@ def cash_report(request):
     day = _date(request.query_params.get("date"), timezone.localdate())
     pays = scope_queryset(Payment.objects.all(), u)
     invs = scope_queryset(Invoice.objects.all(), u)
+    food_pays = scope_queryset(RestaurantPayment.objects.all(), u)
+    food_bills = scope_queryset(RestaurantBill.objects.all(), u)
     props = scope_queryset(Property.objects.filter(is_active=True), u).order_by("name")
     prop_name = "All guest houses in your area"
     pid = request.query_params.get("property") or (str(props[0].pk) if props.count() == 1 else "")
@@ -560,7 +566,8 @@ def cash_report(request):
         if prop is None:
             raise ValidationError({"property": "That guest house is outside your part of the organisation."})
         pays, invs, prop_name = pays.filter(booking__property=prop), invs.filter(property=prop), prop.name
-    data = S.cash_report(pays, invs, day)
+        food_pays, food_bills = food_pays.filter(bill__property=prop), food_bills.filter(property=prop)
+    data = S.cash_report(pays, invs, day, food_pays, food_bills)
     data["property_name"] = prop_name
     data["properties"] = [{"id": p.id, "name": p.name, "short_name": p.short_name} for p in props]
     return Response(data)

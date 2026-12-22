@@ -49,7 +49,8 @@ class ChargeHead(MasterModel):
 
 
 class InvoiceSeries(ActiveModel):
-    DOC_TYPES = [("INV", "Tax invoice"), ("RCP", "Receipt"), ("CRN", "Credit note"), ("RFV", "Refund voucher")]
+    DOC_TYPES = [("INV", "Tax invoice"), ("RCP", "Receipt"), ("CRN", "Credit note"), ("RFV", "Refund voucher"),
+                 ("RST", "Restaurant bill")]
 
     property = models.ForeignKey(Property, on_delete=models.PROTECT, related_name="invoice_series")
     financial_year = models.ForeignKey(FinancialYear, on_delete=models.PROTECT)

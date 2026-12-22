@@ -149,14 +149,15 @@ def active_invoice(b: Booking) -> Invoice | None:
     return b.invoices.filter(doc_type="INV", status=Invoice.Status.ISSUED).first()
 
 
-def add_charge(b: Booking, head: ChargeHead, description: str, quantity, rate, user, day=None) -> FolioCharge:
+def add_charge(b: Booking, head: ChargeHead, description: str, quantity, rate, user, day=None,
+               source: str = FolioCharge.Source.DESK) -> FolioCharge:
     if b.status != Booking.Status.CHECKED_IN:
         raise ValidationError({"detail": "Charges go on the folio while the guest is checked in."})
     if active_invoice(b):
         raise ValidationError({"detail": "The invoice is already issued. Ask Accounts to cancel it first."})
     c = FolioCharge(booking=b, date=day or timezone.localdate(), charge_head=head,
                     description=(description or head.name)[:200], quantity=Decimal(quantity), rate=money(rate),
-                    source=FolioCharge.Source.DESK, posted_by=user)
+                    source=source, posted_by=user)
     _fill_tax(c)
     c.save()
     return c
@@ -451,17 +452,22 @@ def settle_account(invoices: list[Invoice], amount, mode: PaymentMode, reference
 
 # -- Daily cash report ----------------------------------------------------------------------------------
 
-def cash_report(payments, invoices, day: date) -> dict:
-    """Money taken and paid out on one business day, by payment mode and by cashier, plus invoices issued."""
+def cash_report(payments, invoices, day: date, food_payments=None, food_bills=None) -> dict:
+    """
+    Money taken and paid out on one business day, by payment mode and by cashier, plus invoices issued.
+    ``food_payments`` and ``food_bills`` are the restaurant's payments and bills, counted in the same drawer.
+    """
     pays = list(payments.filter(business_date=day).select_related("mode", "received_by", "booking__guest",
                                                                    "booking__property"))
     modes: dict[str, dict] = {}
     cashiers: dict[str, dict] = {}
-    for p in pays:
+    food = list(food_payments.filter(business_date=day).select_related("mode", "received_by", "bill__property")
+                if food_payments is not None else [])
+    for p in pays + food:
         m = modes.setdefault(p.mode.name, {"mode": p.mode.name, "code": p.mode.code, "received": ZERO,
                                            "deposits": ZERO, "refunds": ZERO, "deposits_returned": ZERO,
                                            "net": ZERO, "count": 0})
-        if p.adjustment:  # deposit moved onto the bill: no money changed hands today
+        if getattr(p, "adjustment", False):  # deposit moved onto the bill: no money changed hands today
             continue
         key = {"PAYMENT": "received", "DEPOSIT": "deposits", "REFUND": "refunds", "DEP_RET": "deposits_returned"}[p.kind]
         m[key] += p.amount
@@ -473,6 +479,8 @@ def cash_report(payments, invoices, day: date) -> dict:
     inv = list(invoices.filter(date=day).select_related("account"))
     issued = [i for i in inv if i.doc_type == "INV"]
     credit_notes = [i for i in inv if i.doc_type == "CRN"]
+    bills = list(food_bills.filter(date=day)) if food_bills is not None else []
+    food_notes = list(food_bills.filter(credit_note_date=day)) if food_bills is not None else []
     total = {k: sum((m[k] for m in modes.values()), ZERO)
              for k in ("received", "deposits", "refunds", "deposits_returned", "net")}
     cash = sum((m["net"] for m in modes.values() if m["code"] == "CASH"), ZERO)
@@ -488,7 +496,24 @@ def cash_report(payments, invoices, day: date) -> dict:
                      "booking": p.booking_id, "booking_no": p.booking.booking_no, "guest_name": p.booking.guest.full_name,
                      "property_name": p.booking.property.short_name,
                      "received_by_name": p.received_by.get_full_name() if p.received_by_id else ""}
-                    for p in pays],
+                    for p in pays] + [
+                    {"id": f"R{p.id}", "time": timezone.localtime(p.created_at).strftime("%H:%M"),
+                     "receipt_no": p.bill.number if p.kind == "PAYMENT" else p.bill.credit_note_no,
+                     "kind": p.kind, "kind_name": p.get_kind_display(), "mode": p.mode.name, "amount": p.amount,
+                     "signed_amount": p.signed_amount, "reference": p.reference, "adjustment": False,
+                     "booking": None, "booking_no": "", "guest_name": p.bill.buyer_name or "Restaurant guest",
+                     "property_name": p.bill.property.short_name,
+                     "received_by_name": p.received_by.get_full_name() if p.received_by_id else ""}
+                    for p in food],
+        "restaurant": {
+            "count": len(bills),
+            "taxable": sum((i.taxable_amount for i in bills), ZERO),
+            "cgst": sum((i.cgst_amount for i in bills), ZERO),
+            "sgst": sum((i.sgst_amount for i in bills), ZERO),
+            "total": sum((i.total_amount for i in bills), ZERO),
+            "credit_notes": len(food_notes),
+            "credit_notes_total": sum((i.total_amount for i in food_notes), ZERO),
+        },
         "invoices": {
             "count": len(issued),
             "taxable": sum((i.taxable_amount for i in issued), ZERO),

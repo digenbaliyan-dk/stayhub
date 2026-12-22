@@ -19,7 +19,7 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Logins** | Only the Super admin creates users and decides who gets govt rates and who may approve what. |
 | **REST API** (`/api/`) | One endpoint per master, already scoped and permission-checked. Interactive docs at `/api/docs/`. |
 | **Dashboard** (`frontend/`) | **Next.js + TypeScript + Tailwind + ECharts**. Login, a menu that changes with the user's role, KPI tiles and charts, Properties, Masters and Users screens. |
-| **Seed data** | 49 guest houses in 6 clusters, 988 rooms with the same room counts and rates as the demo HTML, and 13 demo users (one per role, plus a second housekeeping attendant). |
+| **Seed data** | 49 guest houses in 6 clusters, 988 rooms with the same room counts and rates as the demo HTML, and 14 demo users (one per role, plus a second housekeeping attendant). |
 | **Excel import** | Brings old guest house data in from an Excel sheet (`import_excel`). |
 | **Guest house and room screens** | Open any guest house to edit its details and rooms, add a run of rooms (e.g. 201 to 210), or switch a room off. Head office adds new guest houses. Room counts per type always match the real rooms. |
 | **User setup** | The Super admin adds users, picks their role and where they work, gives govt-rate eligibility and approval rights, and resets passwords, all from the Users & rights screen. |
@@ -31,7 +31,8 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Department credit** | What each department or company owes, aged 0-30 / 31-60 / 61-90 / 90+ days, credit limits checked at check-out, and their payments shared over their bills. |
 | **Daily cash report** | Money in and out of a guest house for one day, by payment mode and by cashier, plus the invoices and GST of the day. Printable. |
 | **Housekeeping** | A room status board (dirty, clean, inspected, occupied, out of order) driven by check-out and check-in, daily cleaning tasks shared among attendants, a phone screen where staff start and finish rooms, supervisor inspection, maintenance tickets and guest complaints that take a room off sale until fixed, a linen and amenities log, and a lost & found register. |
-| **Tests** | 66 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Restaurant** | Food orders for tables, room service and takeaway; kitchen tickets (KOT) on a kitchen screen or slip printer; numbered GST bills with split payment; orders added to the guest's room bill or covered by their meal plan; a standard menu with each guest house's own prices and dishes; the day's sales. |
+| **Tests** | 79 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -93,6 +94,7 @@ All demo accounts use the password **`StayHub@2026`**. The login page lists them
 | `hk.sukhatal` | Housekeeping | L5 | Housekeeping at TRH Sukhatal only (opens on the phone screen) |
 | `hk2.sukhatal` | Housekeeping | L5 | A second attendant, so tasks can be shared out |
 | `hks.sukhatal` | Housekeeping supervisor | L5 | Gives out tasks, inspects rooms, closes tickets at TRH Sukhatal |
+| `rs.sukhatal` | Restaurant staff | L5 | Restaurant at TRH Sukhatal only: orders, kitchen list and bills |
 
 These are for trying the system. Before real use, the Super admin changes their passwords or makes them inactive.
 
@@ -107,6 +109,7 @@ These are for trying the system. Before real use, the Super admin changes their 
 * On a booking for today, click **Check in** (enter an ID number), then **Check out** and take the payment. The room turns *Vacant dirty* for housekeeping.
 * Sign in as `hk.sukhatal` (on a phone if you like): **My rooms** lists today's rooms. Tap **Start**, then **Done**; the room turns *Clean*. Sign in as `hks.sukhatal`, open **Housekeeping → Cleaning tasks** and **Inspect** it: it turns *Inspected, ready*.
 * As `hks.sukhatal`, click a clean room on the **Room board**, **Report problem**, tick *Room out of order*. The room calendar now shows it striped red, the room type has one fewer free room on those nights, and check-in refuses it. Mark the ticket **Fixed**: the room becomes dirty with a "clean after repair" task.
+* Sign in as `rs.sukhatal`: tap a free table, add dishes, **Send to kitchen**. Open **Kitchen** and move the ticket along. Back at the table, **Bill and close** and take payment, or add it to a guest's room bill. As `fd.sukhatal` the order is on that guest's folio.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -121,6 +124,8 @@ pip install -r requirements.txt
 python manage.py migrate
 python manage.py seed_demo
 python manage.py seed_bookings
+python manage.py seed_housekeeping
+python manage.py seed_restaurant
 python manage.py runserver
 ```
 
@@ -208,6 +213,7 @@ stayhub/
 │   │   ├── guests/         5. guest categories, govt entitlement, accounts
 │   │   ├── tariffs/        6. seasons, meal plans, rate card, policies
 │   │   ├── finance/        7. GST, invoice series, payment modes, gateways, Tally mapping
+│   │   ├── restaurant/     menu, tables, food orders, kitchen tickets, restaurant bills
 │   │   ├── channels/       9. OTA and govt booking sources, notifications
 │   │   └── system/         10. organisation profile, settings, integrations
 │   └── requirements.txt
@@ -299,6 +305,38 @@ Check-in may use an inspected or a clean room only; on *Auto* it takes an inspec
 
 ![Room calendar with an out-of-order room](docs/screenshots/23-calendar-out-of-order.png)
 
+## Restaurant
+
+![Taking an order](docs/screenshots/24-restaurant-order.png)
+
+Open **Restaurant** in the menu. It works on a phone, so orders can be taken at the table.
+
+**Tables & orders.** Tap a free table, or start a *Room service* or *Takeaway* order. Add dishes, with a note for the cook if needed, and **Send to kitchen**: that makes a kitchen ticket (KOT), numbered from 1 each day. More dishes later make another KOT on the same order.
+
+**Kitchen.** Tickets move from *New* to *Cooking* to *Ready to serve* to *Served*. The list refreshes by itself every 10 seconds. A KOT can also be printed on an 80 mm slip printer.
+
+![Kitchen screen](docs/screenshots/25-restaurant-kitchen.png)
+
+**Bill and close.** An order is closed in one of three ways:
+
+| Way | What happens |
+|---|---|
+| **Take payment** | A numbered GST bill (e.g. `RST/SUKHAT/00012`), paid by one or more modes, with the buyer's GSTIN if they need it. The money is in the daily cash report. |
+| **Add to room bill** | One Food charge on the guest's folio. It is on their GST invoice at check-out. A table guest can also charge to their room. |
+| **On meal plan** | For meals in the plan the guest already pays for. The order is recorded and nothing is charged. |
+
+A guest cannot check out while a room service order is still open.
+
+**Cancelling.** Restaurant staff can cancel an item or order, with a reason, until the kitchen starts on it. After that only the property manager or above can. A paid bill is never changed: the manager cancels it, which makes a credit note and records the refund. An order on a room bill is taken off here too, not on the folio, as long as the guest's invoice is not made.
+
+**Menu & tables.** Head office keeps the standard menu (the starting dishes and prices are samples from the demo). The property manager can set a different price, stop offering a dish, add local dishes, and change the tables. Any restaurant staff can mark a dish *Sold out*; it comes back the next day. Prices are before GST. The rate comes from the *Food* charge head's tax rule.
+
+**Sales & bills** shows one day's sales, payment modes and best-selling dishes. Accounts sees all restaurant bills and credit notes under **Accounts & tax → Restaurant bills**.
+
+![Sales of the day](docs/screenshots/26-restaurant-sales.png)
+
+> **GST rate to confirm.** StayHub charges 5% on food everywhere. Hotels that charge more than Rs 7,500 a night for any room can fall under "specified premises", where restaurant GST is 18%. Ask your tax adviser which guest houses this covers before real use.
+
 ## Govt room quota
 
 ![Govt room quota](docs/screenshots/15-govt-quota.png)
@@ -318,7 +356,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 
 1. **Bookings follow-ups**: allotment letter and SMS on booking.
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
-3. **Night audit** (housekeeping is done).
+3. **Night audit** (housekeeping and the restaurant are done).
 4. **Rates and OTA channel manager.**
 5. **Reports and accounting exports** to Tally and the state accounts system.
 
@@ -332,7 +370,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
 | "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
-| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo` and `python manage.py seed_bookings`. |
+| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping` and `python manage.py seed_restaurant`. |
 | Dashboard shows 0% occupancy | No bookings yet. On a demo computer run `python manage.py seed_bookings` (start-backend.bat does this once by itself). Never on the live server. |
 | Port 8000 or 3000 already in use | Close the other program, or restart the computer. |
 
