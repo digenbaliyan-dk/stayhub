@@ -28,6 +28,7 @@ class FolioCharge(models.Model):
     class Source(models.TextChoices):
         STAY = "STAY", "Room night (posted by StayHub)"
         DESK = "DESK", "Added at the desk"
+        RESTAURANT = "REST", "Restaurant order"
 
     booking = models.ForeignKey("bookings.Booking", on_delete=models.PROTECT, related_name="charges")
     date = models.DateField()

@@ -11,6 +11,7 @@ python manage.py migrate
 python manage.py seed_demo
 python manage.py seed_bookings --if-empty
 python manage.py seed_housekeeping --if-empty
+python manage.py seed_restaurant --if-empty
 cd ../frontend
 npm install
 echo

@@ -117,6 +117,8 @@ function Report() {
                   <Line k="SGST" v={inr2(d.invoices.sgst)} />
                   <Line k="Total billed" v={inr2(d.invoices.total)} />
                   <Line k="Of which on department credit" v={inr2(d.invoices.billed_to_accounts)} />
+                  <Line k={`Restaurant bills (${d.restaurant.count})`} v={inr2(d.restaurant.total)} />
+                  {d.restaurant.credit_notes > 0 && <Line k={`Restaurant bills cancelled (${d.restaurant.credit_notes})`} v={inr2(d.restaurant.credit_notes_total)} />}
                   {d.invoices.credit_notes > 0 && <Line k={`Credit notes (${d.invoices.credit_notes})`} v={inr2(d.invoices.credit_notes_total)} />}
                 </CardBody>
               </Card>
@@ -144,7 +146,7 @@ function Report() {
                       <td className="px-5 py-2 text-mute">{e.time}</td>
                       <td className="px-3 py-2">{e.receipt_no || "–"}</td>
                       <td className="px-3 py-2"><Badge tone={KIND_TONE[e.kind]}>{e.kind_name}</Badge>{e.adjustment && <span className="ml-1 text-xs">(moved to bill)</span>}</td>
-                      <td className="px-3 py-2"><Link className="hover:text-acc" href={`/front-desk/${e.booking}`}>{e.guest_name}</Link><span className="block text-xs text-mute">{e.booking_no}{!prop && ` · ${e.property_name}`}</span></td>
+                      <td className="px-3 py-2">{e.booking ? <Link className="hover:text-acc" href={`/front-desk/${e.booking}`}>{e.guest_name}</Link> : e.guest_name}<span className="block text-xs text-mute">{e.booking_no || "Restaurant"}{!prop && ` · ${e.property_name}`}</span></td>
                       <td className="px-3 py-2">{e.mode}{e.reference && <span className="block text-xs text-mute">{e.reference}</span>}</td>
                       <td className="px-3 py-2 text-mute">{e.received_by_name}</td>
                       <td className={cn("tabular px-5 py-2 text-right", Number(e.signed_amount) < 0 && "text-bad")}>{inr2(e.signed_amount)}</td>

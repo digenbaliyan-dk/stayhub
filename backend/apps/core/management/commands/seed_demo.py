@@ -1,7 +1,7 @@
 """
 Load the starting masters and demo users.
 
-    python manage.py seed_demo                  masters, 49 guest houses and 13 demo users
+    python manage.py seed_demo                  masters, 49 guest houses and 14 demo users
     python manage.py seed_demo --no-demo-users  the same without demo users (for a live server;
                                                 then run create_superadmin)
 
@@ -27,6 +27,7 @@ from apps.geography.models import (Country, District, IdProofType, Language, Nat
                                    State)
 from apps.guests.models import Account, AccountType, GovtGrade, GuestBlockReason, GuestCategory, ProtocolLevel
 from apps.org.models import Cluster, Department, FinancialYear, OrgLevel, OrgUnit, Property
+from apps.restaurant.models import DiningTable, MenuCategory, MenuItem
 from apps.rooms.models import (Amenity, BedType, HousekeepingTaskType, LinenItem, OutOfOrderReason,
                                PropertyRoomCategory, Room, RoomCategory, RoomStatus)
 from apps.system.models import DocumentTemplate, GeneralSetting, IntegrationSetting, OrganisationProfile
@@ -79,6 +80,7 @@ class Command(BaseCommand):
         self.finance()
         self.channels()
         self.system()
+        self.restaurant()
         if not opts["no_demo_users"]:
             self.demo_users()
         self.stdout.write(self.style.SUCCESS(
@@ -362,6 +364,19 @@ class Command(BaseCommand):
                                 ("FORMB-EN", "Form B", "form_b"), ("FORMC-EN", "Form C draft", "form_c")]:
             upsert(DocumentTemplate, {"code": code}, name=name, type=typ)
 
+    # restaurant --------------------------------------------------------
+    def restaurant(self):
+        """Standard menu and tables. Only added when missing, so prices head office has set are kept."""
+        for c, (code, name, items) in enumerate(D.MENU):
+            cat, _ = MenuCategory.objects.get_or_create(code=code, defaults={"name": name, "display_order": c})
+            for i, (item, price, veg) in enumerate(items):
+                MenuItem.objects.get_or_create(property=None, name=item, defaults={
+                    "category": cat, "price": price, "is_veg": veg, "display_order": i})
+        have = set(DiningTable.objects.values_list("property_id", flat=True))
+        DiningTable.objects.bulk_create([
+            DiningTable(property=p, name=str(n), display_order=n)
+            for p in self.props if p.id not in have for n in range(1, D.TABLES_PER_PROPERTY + 1)])
+
     # users -----------------------------------------------------------
     def demo_users(self):
         pw = os.environ.get("DEMO_PASSWORD", "StayHub@2026")
@@ -382,6 +397,7 @@ class Command(BaseCommand):
             ("hk.sukhatal", "Housekeeping", "TRH Sukhatal", "HK", sukhatal, False),
             ("hk2.sukhatal", "Housekeeping 2", "TRH Sukhatal", "HK", sukhatal, False),
             ("hks.sukhatal", "HK Supervisor", "TRH Sukhatal", "HKS", sukhatal, False),
+            ("rs.sukhatal", "Restaurant", "TRH Sukhatal", "RST", sukhatal, False),
         ]
         for username, first, last, role, unit, staff in rows:
             user, created = User.objects.get_or_create(username=username)

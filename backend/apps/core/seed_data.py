@@ -63,6 +63,7 @@ ROLES = [
     ("HK", "Housekeeping", 5, "One guest house: room cleaning status only."),
     ("HKS", "Housekeeping supervisor", 5, "One guest house: gives out cleaning tasks, inspects rooms, "
                                           "closes maintenance tickets."),
+    ("RST", "Restaurant staff", 5, "One guest house: takes food orders, works the kitchen list, makes restaurant bills."),
 ]
 
 F, V = "FULL", "VIEW"
@@ -84,6 +85,7 @@ ROLE_PERMISSIONS = {
            "PROPERTIES": V},
     "HK": {"HOUSEKEEPING": F},
     "HKS": {"HOUSEKEEPING": F, "BOOKINGS": V, "PROPERTIES": V},
+    "RST": {"RESTAURANT": F},
 }
 
 # Room statuses: code, name, colour. Check-in may use VI or VC rooms only.
@@ -102,6 +104,22 @@ LINEN_ITEMS = [("BEDSHEET", "Bedsheet", "linen", "piece", 2), ("PILLOW_COVER", "
                ("SOAP", "Soap", "amenity", "piece", 2), ("SHAMPOO", "Shampoo sachet", "amenity", "sachet", 2),
                ("WATER", "Drinking water bottle", "amenity", "bottle", 2),
                ("TOILET_ROLL", "Toilet roll", "amenity", "roll", 1), ("TEA_KIT", "Tea / coffee kit", "amenity", "kit", 1)]
+
+# Standard menu, from the demo: category code, name, items (name, price before GST, vegetarian).
+# Sample dishes and prices for head office to replace; a guest house can set its own price or add items.
+MENU = [
+    ("BREAKFAST", "Breakfast", [("Aloo paratha with curd", 180, True), ("Poha", 120, True),
+                                ("Bread omelette", 140, False), ("Continental breakfast", 260, False)]),
+    ("MAIN", "Main course", [("Dal makhani", 220, True), ("Paneer butter masala", 280, True),
+                             ("Kumaoni thali", 320, True), ("Veg biryani", 240, True),
+                             ("Chicken curry", 340, False)]),
+    ("SNACKS", "Snacks", [("Veg pakora", 150, True), ("Maggi", 90, True), ("French fries", 140, True),
+                          ("Momos (8 pcs)", 160, True)]),
+    ("BEVERAGES", "Beverages", [("Tea", 40, True), ("Coffee", 70, True), ("Fresh lime soda", 90, True),
+                                ("Mineral water", 30, True)]),
+    ("DESSERTS", "Desserts", [("Bal mithai", 60, True), ("Gulab jamun (2 pcs)", 80, True)]),
+]
+TABLES_PER_PROPERTY = 12
 
 APPROVAL_TYPES = [("REFUND", "Refund"), ("DISCOUNT", "Discount"), ("RATE", "Rate change"),
                   ("CREDIT", "Credit over limit"), ("BLOCKED", "Blocked guest"), ("GOVT", "Govt allotment"),
