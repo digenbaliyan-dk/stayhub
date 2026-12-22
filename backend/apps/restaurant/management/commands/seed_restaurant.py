@@ -87,7 +87,7 @@ class Command(BaseCommand):
         mode = self.modes[self.rnd.choice(["CASH", "CASH", "UPI", "UPI", "CARD"])]
         total: Decimal = S.order_total(o)["total"]
         bill = S.pay_order(o, [{"amount": total, "mode": mode,
-                                "reference": "" if mode.code == "CASH" else f"DEMO{o.pk:06d}"}], staff)
+                                "reference": "" if mode.code == "CASH" else f"DEMO{o.pk:06d}"}], staff, day=day)
         at = timezone.make_aware(datetime.combine(day, time(self.rnd.randint(8, 21), self.rnd.randint(0, 59))))
         at = min(at, timezone.now())
         o.kots.update(status=KitchenTicket.Status.SERVED, created_at=at, ready_at=at, served_at=at)

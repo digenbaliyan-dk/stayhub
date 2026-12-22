@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     "apps.billing",
     "apps.housekeeping",
     "apps.restaurant",
+    "apps.nightaudit",
 ]
 
 MIDDLEWARE = [

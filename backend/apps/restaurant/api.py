@@ -53,6 +53,7 @@ from rest_framework.response import Response
 from apps.billing.api import HAND_MODES, MoneyIn
 from apps.core.scoping import scope_queryset
 from apps.finance.models import PaymentMode
+from apps.nightaudit.dates import business_date
 from apps.org.models import Property
 
 from . import services as S
@@ -319,7 +320,7 @@ class OrderViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             "in_house": S.in_house(prop) if prop else [],
             "payment_modes": [{"id": m.id, "code": m.code, "name": m.name, "needs_reference": m.needs_reference}
                               for m in PaymentMode.objects.filter(HAND_MODES).order_by("name")],
-            "rights": S.rights(u), "today": timezone.localdate(),
+            "rights": S.rights(u), "today": business_date(prop) if prop else timezone.localdate(),
         })
 
     def list(self, request, *args, **kwargs):
@@ -420,7 +421,7 @@ class OrderViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     @action(detail=False, methods=["get"])
     def summary(self, request):
         prop = _property(request.user, request.query_params.get("property"))
-        return Response(S.day_summary(prop, _date(request.query_params.get("date"), timezone.localdate())))
+        return Response(S.day_summary(prop, _date(request.query_params.get("date"), business_date(prop))))
 
 
 # Kitchen ------------------------------------------------------------------------------------------

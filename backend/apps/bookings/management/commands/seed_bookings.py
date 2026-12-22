@@ -61,7 +61,9 @@ class Command(BaseCommand):
             return
         if o["reset"]:
             from apps.billing.models import FolioCharge, GatewayOrder, Invoice
+            from apps.nightaudit.models import DayClose
 
+            DayClose.objects.all().delete()
             GatewayOrder.objects.all().delete()
             FolioCharge.objects.all().delete()
             Invoice.objects.filter(doc_type="CRN").delete()

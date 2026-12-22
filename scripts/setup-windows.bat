@@ -24,6 +24,7 @@ python manage.py seed_demo || (pause & exit /b 1)
 python manage.py seed_bookings --if-empty || (pause & exit /b 1)
 python manage.py seed_housekeeping --if-empty || (pause & exit /b 1)
 python manage.py seed_restaurant --if-empty || (pause & exit /b 1)
+python manage.py seed_night_audit --if-empty || (pause & exit /b 1)
 cd ..
 
 echo.

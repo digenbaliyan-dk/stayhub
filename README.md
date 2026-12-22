@@ -32,7 +32,8 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Daily cash report** | Money in and out of a guest house for one day, by payment mode and by cashier, plus the invoices and GST of the day. Printable. |
 | **Housekeeping** | A room status board (dirty, clean, inspected, occupied, out of order) driven by check-out and check-in, daily cleaning tasks shared among attendants, a phone screen where staff start and finish rooms, supervisor inspection, maintenance tickets and guest complaints that take a room off sale until fixed, a linen and amenities log, and a lost & found register. |
 | **Restaurant** | Food orders for tables, room service and takeaway; kitchen tickets (KOT) on a kitchen screen or slip printer; numbered GST bills with split payment; orders added to the guest's room bill or covered by their meal plan; a standard menu with each guest house's own prices and dishes; the day's sales. |
-| **Tests** | 79 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Night audit** | Closing the day at each guest house: guests who did not come or did not leave, open restaurant orders, the day's figures, a cash count by notes, a day-end report (PDF), and a list for head office of who is late. |
+| **Tests** | 97 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -110,6 +111,7 @@ These are for trying the system. Before real use, the Super admin changes their 
 * Sign in as `hk.sukhatal` (on a phone if you like): **My rooms** lists today's rooms. Tap **Start**, then **Done**; the room turns *Clean*. Sign in as `hks.sukhatal`, open **Housekeeping → Cleaning tasks** and **Inspect** it: it turns *Inspected, ready*.
 * As `hks.sukhatal`, click a clean room on the **Room board**, **Report problem**, tick *Room out of order*. The room calendar now shows it striped red, the room type has one fewer free room on those nights, and check-in refuses it. Mark the ticket **Fixed**: the room becomes dirty with a "clean after repair" task.
 * Sign in as `rs.sukhatal`: tap a free table, add dishes, **Send to kitchen**. Open **Kitchen** and move the ticket along. Back at the table, **Bill and close** and take payment, or add it to a guest's room bill. As `fd.sukhatal` the order is on that guest's folio.
+* Sign in as `pm.sukhatal`, open **Night audit**: yesterday is waiting to be closed. Mark the guest who never came as a no-show, add the night for the one who stayed on, count the cash and **Close**. Sign in as `ho.admin` and open **Night audit** to see which guest houses are late.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -126,6 +128,7 @@ python manage.py seed_demo
 python manage.py seed_bookings
 python manage.py seed_housekeeping
 python manage.py seed_restaurant
+python manage.py seed_night_audit
 python manage.py runserver
 ```
 
@@ -214,6 +217,7 @@ stayhub/
 │   │   ├── tariffs/        6. seasons, meal plans, rate card, policies
 │   │   ├── finance/        7. GST, invoice series, payment modes, gateways, Tally mapping
 │   │   ├── restaurant/     menu, tables, food orders, kitchen tickets, restaurant bills
+│   │   ├── nightaudit/     business date, day close, day-end report
 │   │   ├── channels/       9. OTA and govt booking sources, notifications
 │   │   └── system/         10. organisation profile, settings, integrations
 │   └── requirements.txt
@@ -337,6 +341,45 @@ A guest cannot check out while a room service order is still open.
 
 > **GST rate to confirm.** StayHub charges 5% on food everywhere. Hotels that charge more than Rs 7,500 a night for any room can fall under "specified premises", where restaurant GST is 18%. Ask your tax adviser which guest houses this covers before real use.
 
+## Night audit
+
+![Night audit: before you close](docs/screenshots/27-night-audit-checks.png)
+
+Open **Night audit** in the menu. The property manager closes each day, in order, in three steps.
+
+**1. Before you close.** These must be sorted out first:
+
+| Open point | What you can do |
+|---|---|
+| Guest due but not arrived | Check in, mark **No-show** (the room is free again), or tick *Coming late, keep* |
+| Guest due to leave but still checked in | Check out, or **Stayed on, add the night**: one more night at the rate card's price goes on the folio |
+| Restaurant order still open | Bill or cancel it in the restaurant |
+
+Other points are shown for information only, for example bookings waiting for approval, or a room shown as occupied with no guest in it.
+
+**2. The day's figures.** Rooms sold, occupancy, average room rate, revenue by type with GST, money by payment mode, bills, guests in house with what they owe so far, and the month so far.
+
+**3. Count the cash.** Enter the number of notes, or the total. StayHub knows what should be there: the cash left yesterday, plus cash received, less cash paid out. If it does not match, a reason is needed. Enter what goes to the bank; the rest opens the next day. Cash paid out for small expenses is not recorded in StayHub yet, so give it as the reason for the difference.
+
+![Cash count](docs/screenshots/28-night-audit-cash.png)
+
+Closing freezes the figures and makes a **day-end report** (PDF) to print and sign. Only head office can reopen the last closed day, with a reason; the first report is kept.
+
+**Which day an entry counts on**
+
+* Once a day is closed, new payments, charges and restaurant orders count on the next day, even before midnight.
+* If the day is not closed yet, entries after midnight still count on it until 6 am. After that they count on the new day. The missed day stays open until someone closes it, with only its own money in it.
+* A day can be closed from 9 pm on the day itself, or any time later.
+* GST invoices and restaurant bills always carry the real calendar date.
+* Days without guests or money, such as a winter closure, are passed over.
+* A guest house that has never run a night audit simply follows the calendar.
+
+The Super admin can change 9 pm and 6 am in Django admin under *General settings* (`night_audit_from`, `night_audit_cutoff`).
+
+**All guest houses.** Cluster managers and head office see who is up to date and who is late, with the figures of the last closed day. Accounts can look at everything but not close a day.
+
+![All guest houses](docs/screenshots/29-night-audit-overview.png)
+
 ## Govt room quota
 
 ![Govt room quota](docs/screenshots/15-govt-quota.png)
@@ -356,9 +399,8 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 
 1. **Bookings follow-ups**: allotment letter and SMS on booking.
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
-3. **Night audit** (housekeeping and the restaurant are done).
-4. **Rates and OTA channel manager.**
-5. **Reports and accounting exports** to Tally and the state accounts system.
+3. **Rates and OTA channel manager** (housekeeping, the restaurant and the night audit are done).
+4. **Reports and accounting exports** to Tally and the state accounts system.
 
 ---
 

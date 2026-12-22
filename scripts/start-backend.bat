@@ -9,5 +9,6 @@ REM Demo computers only: loads sample bookings once (skipped when there are no d
 python manage.py seed_bookings --if-empty
 python manage.py seed_housekeeping --if-empty
 python manage.py seed_restaurant --if-empty
+python manage.py seed_night_audit --if-empty
 python manage.py runserver 8000
 pause

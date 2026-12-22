@@ -19,6 +19,7 @@ from rest_framework.exceptions import ValidationError
 from apps.bookings import services as BS
 from apps.bookings.models import ApprovalRequest, Booking, Payment
 from apps.finance.models import BankAccount, ChargeHead, InvoiceSeries, PaymentGateway, PaymentMode, TaxRule
+from apps.nightaudit.dates import posting_date
 from apps.org.models import FinancialYear
 from apps.system.models import OrganisationProfile
 
@@ -81,12 +82,16 @@ def _head(code: str) -> ChargeHead:
 
 # -- Folio --------------------------------------------------------------------------------------------
 
-def post_stay_charges(b: Booking, user=None) -> list[FolioCharge]:
-    """Post the booked stay to the folio: one room charge per room type per night, extra adults, meals."""
-    if b.charges.filter(source=FolioCharge.Source.STAY).exists():
+def post_stay_charges(b: Booking, user=None, nights: list[date] | None = None) -> list[FolioCharge]:
+    """
+    Post the booked stay to the folio: one room charge per room type per night, extra adults, meals.
+    Done once per stay. ``nights`` adds only those nights, for a guest who stays longer.
+    """
+    if nights is None and b.charges.filter(source=FolioCharge.Source.STAY).exists():
         return []
     room, extra, food = _head("ROOM"), None, None
-    nights = BS.nights_between(b.check_in, b.check_out)
+    nights = nights or BS.nights_between(b.check_in, b.check_out)
+    first = nights[0] if nights else b.check_in
     disc = Decimal(b.discount_percent or 0)
     by_cat: dict[int, int] = defaultdict(int)
     cats = {}
@@ -119,7 +124,7 @@ def post_stay_charges(b: Booking, user=None) -> list[FolioCharge]:
     if extra_adults and extra_rate and nights:
         extra = ChargeHead.objects.filter(code="EXTRABED", is_active=True).select_related("sac", "tax_rule").first() \
             or room
-        c = FolioCharge(booking=b, date=b.check_in, charge_head=extra, source=FolioCharge.Source.STAY, posted_by=user,
+        c = FolioCharge(booking=b, date=first, charge_head=extra, source=FolioCharge.Source.STAY, posted_by=user,
                         description=f"Extra adults: {extra_adults} x {len(nights)} night{'s' if len(nights) > 1 else ''}",
                         quantity=extra_adults * len(nights), rate=extra_rate)
         _fill_tax(c)
@@ -129,7 +134,7 @@ def post_stay_charges(b: Booking, user=None) -> list[FolioCharge]:
         food = _head("FOOD")
         persons = b.adults + b.children
         out.append(_fill_tax(FolioCharge(
-            booking=b, date=b.check_in, charge_head=food, source=FolioCharge.Source.STAY, posted_by=user,
+            booking=b, date=first, charge_head=food, source=FolioCharge.Source.STAY, posted_by=user,
             description=f"Meals: {b.meal_plan.name}, {persons} person{'s' if persons > 1 else ''} x {len(nights)} "
                         f"night{'s' if len(nights) > 1 else ''}",
             quantity=persons * len(nights), rate=b.meal_plan.price_per_person)))
@@ -155,7 +160,7 @@ def add_charge(b: Booking, head: ChargeHead, description: str, quantity, rate, u
         raise ValidationError({"detail": "Charges go on the folio while the guest is checked in."})
     if active_invoice(b):
         raise ValidationError({"detail": "The invoice is already issued. Ask Accounts to cancel it first."})
-    c = FolioCharge(booking=b, date=day or timezone.localdate(), charge_head=head,
+    c = FolioCharge(booking=b, date=day or posting_date(b.property), charge_head=head,
                     description=(description or head.name)[:200], quantity=Decimal(quantity), rate=money(rate),
                     source=source, posted_by=user)
     _fill_tax(c)
@@ -222,7 +227,7 @@ def record_payment(b: Booking, kind: str, amount, mode: PaymentMode, user, refer
     amount = money(amount)
     if amount <= 0:
         raise ValidationError({"amount": "The amount must be more than zero."})
-    day = timezone.localdate()
+    day = posting_date(b.property)
     doc = "RCP" if kind in Payment.MONEY_IN else "RFV"
     no, _ = next_number(b.property, doc, day)
     return Payment.objects.create(
@@ -339,14 +344,15 @@ def issue_invoice(b: Booking, user, day: date | None = None) -> Invoice:
     charges = list(b.charges.filter(is_void=False, invoice=None).select_related("charge_head"))
     if not charges:
         raise ValidationError({"detail": "There is nothing on the folio to bill."})
-    day = day or timezone.localdate()
+    counts_on = day or posting_date(b.property)
+    day = day or timezone.localdate()  # a tax invoice carries the real date, whatever the business date
     no, fy = next_number(b.property, "INV", day)
     seller, address, gstin, pos, pos_code = _seller(b.property)
     acc = b.account
     rooms = sorted({ln.room.room_no for ln in b.rooms.exclude(room=None).select_related("room")})
     inv = Invoice.objects.create(
         property=b.property, booking=b, doc_type="INV", number=no, financial_year=fy, date=day,
-        seller_name=seller, seller_address=address, seller_gstin=gstin, place_of_supply=pos,
+        business_date=counts_on, seller_name=seller, seller_address=address, seller_gstin=gstin, place_of_supply=pos,
         place_of_supply_code=pos_code, bill_to="account" if acc else "guest", account=acc,
         buyer_name=acc.name if acc else b.guest.full_name,
         buyer_address=(acc.billing_address if acc else ", ".join(x for x in [b.guest.address, b.guest.city] if x)),
@@ -377,9 +383,9 @@ def cancel_invoice(inv: Invoice, user, reason: str) -> Invoice:
     no, fy = next_number(inv.property, "CRN", day)
     crn = Invoice.objects.create(
         **{f.name: getattr(inv, f.name) for f in Invoice._meta.concrete_fields
-           if f.name not in ("id", "number", "financial_year", "date", "doc_type", "status", "cancels",
+           if f.name not in ("id", "number", "financial_year", "date", "business_date", "doc_type", "status", "cancels",
                              "cancel_reason", "created_by", "created_at", "due_date")},
-        doc_type="CRN", number=no, financial_year=fy, date=day, cancels=inv, cancel_reason=reason[:200],
+        doc_type="CRN", number=no, financial_year=fy, date=day, business_date=posting_date(inv.property), cancels=inv, cancel_reason=reason[:200],
         created_by=user)
     InvoiceLine.objects.bulk_create([
         InvoiceLine(invoice=crn, **{f.name: getattr(ln, f.name) for f in InvoiceLine._meta.concrete_fields
@@ -476,11 +482,15 @@ def cash_report(payments, invoices, day: date, food_payments=None, food_bills=No
         who = p.received_by.get_full_name() if p.received_by_id else "Not recorded"
         c = cashiers.setdefault(who, {"name": who, "cash": ZERO, "other": ZERO})
         c["cash" if p.mode.code == "CASH" else "other"] += p.signed_amount
-    inv = list(invoices.filter(date=day).select_related("account"))
+    inv = list(invoices.filter(business_date=day).select_related("account"))
     issued = [i for i in inv if i.doc_type == "INV"]
     credit_notes = [i for i in inv if i.doc_type == "CRN"]
-    bills = list(food_bills.filter(date=day)) if food_bills is not None else []
-    food_notes = list(food_bills.filter(credit_note_date=day)) if food_bills is not None else []
+    # Restaurant bills are paid when made and refunded when cancelled, so their payments give the day.
+    bills, food_notes = [], []
+    if food_bills is not None and food_payments is not None:
+        on_day = food_payments.filter(business_date=day)
+        bills = list(food_bills.filter(pk__in=on_day.filter(kind="PAYMENT").values("bill")))
+        food_notes = list(food_bills.filter(pk__in=on_day.filter(kind="REFUND").values("bill")))
     total = {k: sum((m[k] for m in modes.values()), ZERO)
              for k in ("received", "deposits", "refunds", "deposits_returned", "net")}
     cash = sum((m["net"] for m in modes.values() if m["code"] == "CASH"), ZERO)
