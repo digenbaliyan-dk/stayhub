@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Landmark, List } from "lucide-react";
+import { ArrowLeft, CalendarDays, ChevronLeft, ChevronRight, Landmark, List, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Fragment, Suspense, useState } from "react";
@@ -18,7 +18,11 @@ type Bar = {
   booking: number; booking_no: string; guest_name: string; status: string; state: State; rate_type: "public" | "govt" | "free";
   check_in: string; check_out: string; adults: number; start: number; span: number; starts_before: boolean; ends_after: boolean; count: number;
 };
-type Row = { kind: "room" | "unassigned"; room: number | null; label: string; beds: number | null; status_code: string; status_name: string; status_colour: string; out_of_order: boolean; lanes: Bar[][] };
+type Block = {
+  ticket: number; ticket_no: string; reason: string; description: string; state: "blocked"; start: number; span: number;
+  starts_before: boolean; ends_after: boolean; block_from: string; block_to: string | null;
+};
+type Row = { kind: "room" | "unassigned"; room: number | null; label: string; beds: number | null; status_code: string; status_name: string; status_colour: string; out_of_order: boolean; dirty: boolean; lanes: (Bar | Block)[][] };
 type Category = { room_category: number; code: string; short_name: string; sold_per_bed: boolean; total: number; govt_quota: number; free: number[]; free_govt: number[]; quota: number[]; rows: Row[] };
 type Day = { date: string; weekday: string; is_today: boolean; is_past: boolean; is_weekend: boolean };
 type Calendar = { property: number; property_name: string; start: string; today: string; days: Day[]; categories: Category[]; can_book: boolean };
@@ -141,7 +145,7 @@ function RoomCalendar() {
                             <td rowSpan={row.lanes.length} className="sticky left-0 z-10 border-b border-line bg-card px-3 py-1.5 align-top">
                               <span className={cn("font-semibold", row.kind === "unassigned" ? "italic text-mute" : "text-ink")}>{row.label}</span>
                               {row.kind === "room" && row.status_name && (
-                                <span className={cn("ml-1.5 inline-flex items-center gap-1 text-[10px]", row.out_of_order ? "font-semibold text-bad" : "text-mute")}>
+                                <span className={cn("ml-1.5 inline-flex items-center gap-1 text-[10px]", row.out_of_order ? "font-semibold text-bad" : row.dirty ? "font-semibold text-warn" : "text-mute")}>
                                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: row.status_colour || "#999" }} />
                                   {row.status_name}
                                 </span>
@@ -162,7 +166,7 @@ function RoomCalendar() {
             </table>
           </div>
           <p className="border-t border-line px-5 py-3 text-xs text-mute">
-            The number under each room type is how many a public booking can still get that night. <span className="font-semibold text-[#7c3aed]">+2G</span> means 2 more are kept for govt bookings (govt room quota, set by the Super admin); they go on general sale shortly before the night. Rooms are usually given numbers at check-in, so new bookings show under “No room yet”.
+            The number under each room type is how many a public booking can still get that night. <span className="font-semibold text-[#7c3aed]">+2G</span> means 2 more are kept for govt bookings (govt room quota, set by the Super admin); they go on general sale shortly before the night. Rooms are usually given numbers at check-in, so new bookings show under “No room yet”. Next to each room is its housekeeping status: a dirty room needs cleaning before check-in, and an out of order room (maintenance ticket) is not sold on those nights.
           </p>
         </Card>
       )}
@@ -170,12 +174,30 @@ function RoomCalendar() {
   );
 }
 
-function LaneCells({ lane, days, canBook, onEmpty }: { lane: Bar[]; days: Day[]; canBook: boolean; onEmpty: (i: number) => void }) {
+function LaneCells({ lane, days, canBook, onEmpty }: { lane: (Bar | Block)[]; days: Day[]; canBook: boolean; onEmpty: (i: number) => void }) {
   const cells: React.ReactNode[] = [];
   const byStart = new Map(lane.map((b) => [b.start, b]));
   for (let i = 0; i < days.length; ) {
     const bar = byStart.get(i);
-    if (bar) {
+    if (bar && bar.state === "blocked") {
+      cells.push(
+        <td key={i} colSpan={bar.span} className="border-b border-l border-line p-0.5">
+          <Link
+            href="/housekeeping?tab=tickets"
+            title={`${bar.ticket_no} · out of order: ${bar.reason}\n${bar.description}\nBack in service ${bar.block_to ?? "when fixed"}`}
+            className={cn(
+              "flex h-7 items-center gap-1 overflow-hidden whitespace-nowrap border border-red-300 bg-[repeating-linear-gradient(45deg,#fee2e2,#fee2e2_6px,#fecaca_6px,#fecaca_12px)] px-1.5 text-[11px] font-semibold text-red-800 hover:brightness-95",
+              bar.starts_before ? "rounded-l-none border-l-0" : "rounded-l-lg",
+              bar.ends_after ? "rounded-r-none border-r-0" : "rounded-r-lg",
+            )}
+          >
+            <Wrench className="h-3 w-3 shrink-0" />
+            <span className="truncate">Out of order · {bar.reason}</span>
+          </Link>
+        </td>,
+      );
+      i += bar.span;
+    } else if (bar) {
       cells.push(
         <td key={i} colSpan={bar.span} className="border-b border-l border-line p-0.5">
           <Link
@@ -221,6 +243,7 @@ function Legend() {
         </span>
       ))}
       <span className="inline-flex items-center gap-1.5"><Landmark className="h-3.5 w-3.5" /> Govt rate</span>
+      <span className="inline-flex items-center gap-1.5"><Wrench className="h-3.5 w-3.5 text-bad" /> Out of order</span>
     </div>
   );
 }

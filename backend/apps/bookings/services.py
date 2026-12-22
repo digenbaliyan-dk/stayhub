@@ -71,6 +71,13 @@ def night_counts(prop, start: date, end: date, exclude_booking=None) -> tuple[di
     return held, govt
 
 
+def blocked_counts(prop, start: date, end: date, today=None) -> dict:
+    """Rooms per category per night that maintenance tickets keep off sale (see housekeeping)."""
+    from apps.housekeeping.services import blocked_counts as hk_blocked
+
+    return hk_blocked(prop, start, end, today)
+
+
 def active_quotas(prop) -> dict[int, list]:
     out: dict[int, list] = defaultdict(list)
     for q in GovtQuota.objects.filter(property=prop, is_active=True):
@@ -85,6 +92,7 @@ def availability(prop, check_in: date, check_out: date, exclude_booking=None, go
 
     ``free`` is the lowest number free on any night of the stay, because a guest
     needs the same room type every night. Bookings waiting for approval hold rooms too.
+    Rooms a maintenance ticket puts out of order are not sold on those nights.
 
     Govt room quotas: on each night, quota rooms not yet taken by govt bookings are
     kept back from everyone else (``govt=False``). A govt booking (``govt=True``)
@@ -97,13 +105,14 @@ def availability(prop, check_in: date, check_out: date, exclude_booking=None, go
         .select_related("room_category")
     }
     held, govt_held = night_counts(prop, check_in, check_out, exclude_booking)
+    blocked = blocked_counts(prop, check_in, check_out, today)
     quotas = active_quotas(prop)
     out = {}
     for cat_id, prc in inventory.items():
         free_all = free_public = prc.count
         kept = 0
         for d in nights_between(check_in, check_out):
-            left = prc.count - held[cat_id][d]
+            left = prc.count - held[cat_id][d] - blocked[cat_id][d]
             reserve = max(0, quota_rooms(quotas[cat_id], d, today) - govt_held[cat_id][d])
             free_all = min(free_all, left)
             if left - reserve < free_public:

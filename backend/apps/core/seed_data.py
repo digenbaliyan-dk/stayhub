@@ -61,6 +61,8 @@ ROLES = [
     ("PM", "Property manager", 4, "One guest house: bookings, front desk, rates within limits."),
     ("FD", "Front desk", 5, "One guest house: bookings, check-in and check-out."),
     ("HK", "Housekeeping", 5, "One guest house: room cleaning status only."),
+    ("HKS", "Housekeeping supervisor", 5, "One guest house: gives out cleaning tasks, inspects rooms, "
+                                          "closes maintenance tickets."),
 ]
 
 F, V = "FULL", "VIEW"
@@ -81,7 +83,25 @@ ROLE_PERMISSIONS = {
     "FD": {"DASHBOARD": V, "BOOKINGS": F, "FRONTDESK": F, "HOUSEKEEPING": V, "RESTAURANT": F, "GUESTS": F,
            "PROPERTIES": V},
     "HK": {"HOUSEKEEPING": F},
+    "HKS": {"HOUSEKEEPING": F, "BOOKINGS": V, "PROPERTIES": V},
 }
+
+# Room statuses: code, name, colour. Check-in may use VI or VC rooms only.
+ROOM_STATUSES = [("VI", "Inspected, ready", "#0e9f6e"), ("VC", "Vacant clean", "#30a46c"),
+                 ("VD", "Vacant dirty", "#f76b15"), ("OCC", "Occupied", "#3e63dd"), ("RES", "Reserved", "#8e4ec6"),
+                 ("OOO", "Out of order", "#e5484d"), ("BLK", "Blocked", "#6f6e77")]
+
+HK_TASK_TYPES = [("CHECKOUT", "Checkout clean", 30), ("STAYOVER", "Stayover clean", 15), ("DEEP", "Deep clean", 90),
+                 ("TURNDOWN", "Turndown", 10), ("INSPECT", "Inspection", 10), ("REPAIR", "Clean after repair", 30)]
+
+# Linen and amenities counted by housekeeping: code, name, kind, unit, usual number per room.
+LINEN_ITEMS = [("BEDSHEET", "Bedsheet", "linen", "piece", 2), ("PILLOW_COVER", "Pillow cover", "linen", "piece", 2),
+               ("BATH_TOWEL", "Bath towel", "linen", "piece", 2), ("HAND_TOWEL", "Hand towel", "linen", "piece", 2),
+               ("BLANKET_COVER", "Blanket / duvet cover", "linen", "piece", 1),
+               ("BATH_MAT", "Bath mat", "linen", "piece", 1),
+               ("SOAP", "Soap", "amenity", "piece", 2), ("SHAMPOO", "Shampoo sachet", "amenity", "sachet", 2),
+               ("WATER", "Drinking water bottle", "amenity", "bottle", 2),
+               ("TOILET_ROLL", "Toilet roll", "amenity", "roll", 1), ("TEA_KIT", "Tea / coffee kit", "amenity", "kit", 1)]
 
 APPROVAL_TYPES = [("REFUND", "Refund"), ("DISCOUNT", "Discount"), ("RATE", "Rate change"),
                   ("CREDIT", "Credit over limit"), ("BLOCKED", "Blocked guest"), ("GOVT", "Govt allotment"),
