@@ -66,6 +66,9 @@ export type BookingDetail = BookingRow & {
   govt_grade_name: string;
   requisition_ref: string;
   ota_ref: string;
+  from_channel: boolean;
+  commission_amount: number | string | null;
+  channel_notes: string[];
   purpose: string;
   special_requests: string;
   meal_plan: number | null;

@@ -6,3 +6,6 @@ class ChannelsConfig(AppConfig):
     name = "apps.channels"
     label = "sales_channels"
     verbose_name = "9. Channels and notifications"
+
+    def ready(self):
+        from . import signals  # noqa: F401

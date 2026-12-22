@@ -82,37 +82,29 @@ def _head(code: str) -> ChargeHead:
 
 # -- Folio --------------------------------------------------------------------------------------------
 
-def post_stay_charges(b: Booking, user=None, nights: list[date] | None = None) -> list[FolioCharge]:
+def post_stay_charges(b: Booking, user=None, nights: list[date] | None = None, quote=None) -> list[FolioCharge]:
     """
-    Post the booked stay to the folio: one room charge per room type per night, extra adults, meals.
-    Done once per stay. ``nights`` adds only those nights, for a guest who stays longer.
+    Post the booked stay to the folio at the booked prices: one room charge per room type per night,
+    extra adults, meals. Done once per stay. ``nights`` adds only those nights, for a guest who stays
+    longer; ``quote`` is then the price of those nights.
     """
     if nights is None and b.charges.filter(source=FolioCharge.Source.STAY).exists():
         return []
-    room, extra, food = _head("ROOM"), None, None
+    room = _head("ROOM")
     nights = nights or BS.nights_between(b.check_in, b.check_out)
     first = nights[0] if nights else b.check_in
     disc = Decimal(b.discount_percent or 0)
-    by_cat: dict[int, int] = defaultdict(int)
-    cats = {}
-    for ln in b.rooms.select_related("room_category"):
-        by_cat[ln.room_category_id] += 1
-        cats[ln.room_category_id] = ln.room_category
-    rooms_of = defaultdict(list)
-    for ln in b.rooms.exclude(room=None).select_related("room"):
-        rooms_of[ln.room_category_id].append(ln.room.room_no)
+    # Rooms of one type at the same prices share a line.
+    groups: dict[tuple, list] = defaultdict(list)
+    for ln in b.rooms.select_related("room_category", "room"):
+        groups[(ln.room_category_id, *(ln.rate_on(n) for n in nights))].append(ln)
     out = []
-    capacity, extra_rate = 0, ZERO
-    for cat_id, qty in by_cat.items():
-        cat = cats[cat_id]
+    capacity = 0
+    for (_, *rates), lines in groups.items():
+        cat, qty = lines[0].room_category, len(lines)
         capacity += (1 if cat.sold_per_bed else cat.max_occupancy) * qty
-        tariffs = BS._tariffs(b.property, cat, b.guest_category, b.rate_type)
-        nos = ", ".join(sorted(rooms_of.get(cat_id, [])))
-        for night in nights:
-            t = BS._pick(tariffs, night)
-            base = ZERO if (t is None or b.rate_type == "free") else t.base_rate
-            if t is not None and b.rate_type != "free":
-                extra_rate = max(extra_rate, t.extra_adult)
+        nos = ", ".join(sorted(ln.room.room_no for ln in lines if ln.room_id))
+        for night, base in zip(nights, rates):
             net = money(base * (100 - disc) / 100)
             unit = "bed" if cat.sold_per_bed else "room"
             what = f"{cat.short_name} {unit}{'s' if qty > 1 else ''}" + (f" {nos}" if nos else "")
@@ -120,24 +112,27 @@ def post_stay_charges(b: Booking, user=None, nights: list[date] | None = None) -
             out.append(_fill_tax(FolioCharge(booking=b, date=night, charge_head=room, description=desc[:200],
                                              quantity=qty, rate=net, source=FolioCharge.Source.STAY, posted_by=user),
                                  per_unit=True))
+    booked = quote or b
     extra_adults = max(0, b.adults - capacity)
-    if extra_adults and extra_rate and nights:
+    if extra_adults and booked.extra_amount and nights:
         extra = ChargeHead.objects.filter(code="EXTRABED", is_active=True).select_related("sac", "tax_rule").first() \
             or room
         c = FolioCharge(booking=b, date=first, charge_head=extra, source=FolioCharge.Source.STAY, posted_by=user,
                         description=f"Extra adults: {extra_adults} x {len(nights)} night{'s' if len(nights) > 1 else ''}",
-                        quantity=extra_adults * len(nights), rate=extra_rate)
+                        quantity=extra_adults * len(nights),
+                        rate=money(booked.extra_amount / (extra_adults * len(nights))))
         _fill_tax(c)
         # The booking quote taxes extra adults at the room slab of the extra-adult rate.
         out.append(c)
     if b.meal_plan_id and b.rate_type != "free" and nights:
-        food = _head("FOOD")
         persons = b.adults + b.children
+        rate = money(booked.meal_amount / (persons * len(nights))) if booked.meal_amount \
+            else b.meal_plan.price_per_person
         out.append(_fill_tax(FolioCharge(
-            booking=b, date=first, charge_head=food, source=FolioCharge.Source.STAY, posted_by=user,
+            booking=b, date=first, charge_head=_head("FOOD"), source=FolioCharge.Source.STAY, posted_by=user,
             description=f"Meals: {b.meal_plan.name}, {persons} person{'s' if persons > 1 else ''} x {len(nights)} "
                         f"night{'s' if len(nights) > 1 else ''}",
-            quantity=persons * len(nights), rate=b.meal_plan.price_per_person)))
+            quantity=persons * len(nights), rate=rate)))
     FolioCharge.objects.bulk_create(out)
     return out
 

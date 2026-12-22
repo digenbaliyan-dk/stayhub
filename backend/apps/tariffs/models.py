@@ -1,13 +1,16 @@
 """
 6. Tariffs, meal plans and policies.
 
-Head office sets rates; clusters change them only within approval limits.
+Head office owns the rate card. Clusters and guest houses change prices only through a
+``RateChange``, which checks their limit (Approval limit master, type RATE).
 """
+
+from django.conf import settings
 
 from django.db import models
 
-from apps.core.models import ActiveModel, Level, MasterModel
-from apps.org.models import Cluster, Property
+from apps.core.models import ActiveModel, AuditModel, Level, MasterModel
+from apps.org.models import Cluster, OrgUnit, Property
 
 
 class Season(MasterModel):
@@ -38,7 +41,7 @@ class MealPlanOverride(ActiveModel):
     price_per_person = models.DecimalField(max_digits=8, decimal_places=2)
     offered = models.BooleanField(default=True)
 
-    EDIT_LEVEL = Level.CLUSTER
+    EDIT_LEVEL = Level.HEAD_OFFICE
     MODULE = "RATES"
     SCOPE_PATH = "property__org_unit__path"
 
@@ -61,7 +64,7 @@ class Tariff(ActiveModel):
     extra_child = models.DecimalField(max_digits=8, decimal_places=2, default=0)
     approved_by = models.ForeignKey("users.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
 
-    EDIT_LEVEL = Level.CLUSTER
+    EDIT_LEVEL = Level.HEAD_OFFICE  # others use a RateChange, so their limit cannot be passed by
     MODULE = "RATES"
     SCOPE_PATH = "property__org_unit__path"
 
@@ -152,3 +155,73 @@ class BookingRule(ActiveModel):
 
     def __str__(self):
         return f"Booking rule ({self.property or 'default'})"
+
+
+class RateChange(AuditModel):
+    """
+    A price change for some nights: "+20% at all Nainital guest houses, 24 Dec to 2 Jan".
+
+    It covers every guest house in or under ``org_unit``. There are two layers:
+
+    * Head office changes (``level`` 1 or 2) are worked out on the rate card.
+    * Cluster and guest house changes are worked out on the head office price.
+
+    In each layer the change applied last wins; changes in one layer never add up.
+    A change above the user's limit waits (PENDING) until someone with the right approves it.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Waiting for approval"
+        ACTIVE = "ACTIVE", "Applied"
+        REJECTED = "REJECTED", "Rejected"
+        STOPPED = "STOPPED", "Stopped"
+        WITHDRAWN = "WITHDRAWN", "Withdrawn"
+
+    org_unit = models.ForeignKey(OrgUnit, on_delete=models.PROTECT, related_name="+")
+    room_category = models.ForeignKey("rooms.RoomCategory", null=True, blank=True, on_delete=models.PROTECT,
+                                      help_text="Empty = every room type.")
+    applies_to = models.CharField(max_length=6, choices=[("public", "Public rates"), ("govt", "Govt rates")],
+                                  default="public")
+    mode = models.CharField(max_length=3, choices=[("pct", "Percent"), ("set", "Fixed price")], default="pct")
+    value = models.DecimalField(max_digits=10, decimal_places=2)
+    start_date = models.DateField(help_text="First night")
+    end_date = models.DateField(help_text="Last night")
+    level = models.PositiveSmallIntegerField(help_text="Level of the user who made the change.")
+    status = models.CharField(max_length=9, choices=Status.choices, default=Status.ACTIVE, db_index=True)
+    reason = models.CharField(max_length=200, blank=True)
+    limit_percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    decided_at = models.DateTimeField(null=True, blank=True)
+    note = models.CharField(max_length=250, blank=True)
+
+    EDIT_LEVEL = Level.PROPERTY
+    MODULE = "RATES"
+    SCOPE_PATH = "org_unit__path"
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        what = self.room_category.short_name if self.room_category_id else "All room types"
+        how = f"{float(self.value):+g}%" if self.mode == "pct" else f"set to Rs {self.value:,.0f}"
+        return f"{what} {how}, {self.start_date:%d %b %Y} to {self.end_date:%d %b %Y}"
+
+
+class RateLog(models.Model):
+    """History of everything that changed a price. Written by the system, never edited."""
+
+    at = models.DateTimeField(auto_now_add=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    org_unit = models.ForeignKey(OrgUnit, on_delete=models.CASCADE, related_name="+")
+    text = models.CharField(max_length=300)
+
+    SCOPE_PATH = "org_unit__path"
+    MODULE = "RATES"
+
+    class Meta:
+        ordering = ["-id"]
+
+    def __str__(self):
+        return self.text

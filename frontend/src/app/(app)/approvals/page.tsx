@@ -4,18 +4,20 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { ApprovalBox } from "@/components/approval-box";
+import { ChangeRow } from "@/components/rates/change-row";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import type { Page } from "@/lib/api";
 import { type Approval, fmtDate, fmtDateTime } from "@/lib/bookings";
+import type { RateChange } from "@/lib/rates";
 import { useApi } from "@/lib/useApi";
 import { cn, inr } from "@/lib/utils";
 
 const TABS = [
-  { key: "mine", label: "For me to decide", q: "status=PENDING&mine=1" },
-  { key: "pending", label: "All waiting", q: "status=PENDING" },
-  { key: "done", label: "Decided", q: "status=APPROVED,REJECTED" },
+  { key: "mine", label: "For me to decide", q: "status=PENDING&mine=1", rates: "status=PENDING&mine=1" },
+  { key: "pending", label: "All waiting", q: "status=PENDING", rates: "status=PENDING" },
+  { key: "done", label: "Decided", q: "status=APPROVED,REJECTED", rates: "status=ACTIVE,REJECTED,STOPPED" },
 ];
 
 export default function ApprovalsPage() {
@@ -23,10 +25,13 @@ export default function ApprovalsPage() {
   const t = TABS.find((x) => x.key === tab)!;
   const list = useApi<Page<Approval>>(`/api/approvals/?${t.q}&page_size=100`);
   const rows = list.data?.results ?? [];
+  const rates = useApi<{ results: RateChange[] }>(`/api/rates/changes/?${t.rates}`);
+  // Changes within a manager's own limit never needed a decision.
+  const changes = (rates.data?.results ?? []).filter((c) => c.status === "PENDING" || c.decided_at);
 
   return (
     <div>
-      <PageTitle title="Approvals" subtitle="Govt rates for bookers who are not govt-rate eligible, discounts above a role's limit, and refunds above a role's limit. Limits are in the Approval limit master; rights are set by the Super admin." />
+      <PageTitle title="Approvals" subtitle="Govt rates for bookers who are not govt-rate eligible, discounts above a role's limit, refunds and rate changes above a role's limit. Limits are in the Approval limit master; rights are set by the Super admin." />
       <div className="mb-4 flex flex-wrap gap-1.5">
         {TABS.map((x) => (
           <button key={x.key} onClick={() => setTab(x.key)}
@@ -55,7 +60,8 @@ export default function ApprovalsPage() {
             )}
           </Card>
         ))}
-        {!rows.length && !list.loading && <Card className="p-8 text-center text-mute lg:col-span-2">Nothing here.</Card>}
+        {changes.map((c) => <Card key={`rate-${c.id}`} className="px-4 py-1"><ChangeRow c={c} onDone={rates.reload} /></Card>)}
+        {!rows.length && !changes.length && !list.loading && !rates.loading && <Card className="p-8 text-center text-mute lg:col-span-2">Nothing here.</Card>}
       </div>
     </div>
   );

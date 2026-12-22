@@ -232,7 +232,9 @@ def booking_detail(b: Booking, user) -> dict:
         "source": b.source_id, "account": b.account_id, "account_name": str(b.account or ""),
         "govt_grade": b.govt_grade_id, "govt_grade_name": str(b.govt_grade or ""),
         "requisition_ref": b.requisition_ref, "ota_ref": b.ota_ref, "purpose": b.purpose,
-        "special_requests": b.special_requests,
+        "special_requests": b.special_requests, "from_channel": b.from_channel,
+        "commission_amount": b.commission_amount,
+        "channel_notes": list(b.channel_messages.filter(status="ATTENTION").values_list("text", flat=True)),
         "meal_plan": b.meal_plan_id, "meal_plan_name": str(b.meal_plan or "Room only"),
         "discount_type_name": str(b.discount_type or ""), "discount_percent": b.discount_percent,
         "room_amount": b.room_amount, "discount_amount": b.discount_amount, "extra_amount": b.extra_amount,
@@ -279,12 +281,14 @@ def approval_row(a: ApprovalRequest, user) -> dict:
 def _replace_lines(booking: Booking, quote: S.Quote) -> None:
     booking.rooms.all().delete()
     BookingRoom.objects.bulk_create([
-        BookingRoom(booking=booking, room_category_id=ln["room_category"], rate=ln["rate"], net_rate=ln["net_rate"])
+        BookingRoom(booking=booking, room_category_id=ln["room_category"], rate=ln["rate"], net_rate=ln["net_rate"],
+                    night_rates=ln["nights"])
         for ln in quote.lines
     ])
     for f in ("room_amount", "discount_amount", "extra_amount", "meal_amount", "tax_amount", "total_amount"):
         setattr(booking, f, getattr(quote, f))
     booking.rate_type = quote.rate_type
+    booking.commission_amount = S.commission_for(booking.source, quote)
 
 
 def _lock_property(prop_id):
@@ -456,9 +460,11 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         for f in ("room_amount", "discount_amount", "extra_amount", "meal_amount", "tax_amount", "total_amount"):
             setattr(b, f, getattr(q, f))
         b.rate_type = q.rate_type
+        b.commission_amount = S.commission_for(b.source, q)
         b.save()
         BookingRoom.objects.bulk_create([
-            BookingRoom(booking=b, room_category_id=ln["room_category"], rate=ln["rate"], net_rate=ln["net_rate"])
+            BookingRoom(booking=b, room_category_id=ln["room_category"], rate=ln["rate"], net_rate=ln["net_rate"],
+                        night_rates=ln["nights"])
             for ln in q.lines
         ])
         S.create_approvals(b, user, needed)
@@ -490,6 +496,9 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
                 rooms[ln.room_category_id] = rooms.get(ln.room_category_id, 0) + 1
         stay_changed = ci != b.check_in or co != b.check_out or "rooms" in d or "adults" in d or \
             "children" in d or "meal_plan" in d
+        if stay_changed and b.from_channel:
+            raise ValidationError({"detail": f"{b.source.name} sent this booking. Dates, rooms and guests are changed on "
+                                             f"{b.source.name}, and the change then arrives here by itself."})
         if stay_changed:
             _errors(S.check_stay(b.property, ci, co, rooms, b.govt_grade, exclude_booking=b, rate_type=b.rate_type,
                                  allow_past=ci == b.check_in))

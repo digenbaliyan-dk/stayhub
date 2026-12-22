@@ -66,6 +66,8 @@ export default function BookingPage() {
         </div>
       </PageTitle>
 
+      {d.channel_notes.map((n) => <p key={n} className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700"><b>{d.source_name}:</b> {n}</p>)}
+
       {d.approvals.some((a) => a.status === "PENDING") && (
         <Card className="mb-5 border-amber-200 bg-amber-50/60">
           <CardHeader title="Waiting for approval" subtitle="The rooms are held until this is decided." />
@@ -130,6 +132,7 @@ export default function BookingPage() {
               <div className="flex justify-between border-t border-line pt-2 font-bold text-ink"><span>Total</span><span className="tabular">{inr(Number(d.total_amount))}</span></div>
               <Money k="Paid" v={d.paid_amount} />
               <div className="flex justify-between font-semibold"><span>Balance</span><span className={Number(d.balance) > 0 ? "tabular text-bad" : "tabular text-ok"}>{inr(Number(d.balance))}</span></div>
+              {Number(d.commission_amount) > 0 && <p className="pt-1 text-xs text-mute">{d.source_name} keeps {inr(Number(d.commission_amount))} of this as commission.</p>}
               {Number(d.refund_amount) > 0 && (
                 <p className="pt-1 text-xs text-mute">Refund {inr(Number(d.refund_amount))}: {d.refund_status === "PENDING" ? "waiting for approval" : d.refund_status.toLowerCase()}</p>
               )}
