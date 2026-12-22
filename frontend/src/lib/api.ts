@@ -91,6 +91,36 @@ export async function openPdf(path: string, retry = true): Promise<string | null
   }
 }
 
+/** Download a file from the API. A `body` makes it a POST. Returns the error message (or null when it worked). */
+export async function download(path: string, body?: unknown, retry = true): Promise<string | null> {
+  const headers: Record<string, string> = tokens.access ? { Authorization: `Bearer ${tokens.access}` } : {};
+  if (body) headers["Content-Type"] = "application/json";
+  try {
+    const r = await fetch(`${API_URL}${path}`, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined });
+    if (r.status === 401 && retry && (await refreshAccess())) return download(path, body, false);
+    if (!r.ok) {
+      const text = await r.text();
+      try {
+        const d = JSON.parse(text);
+        return d.detail || text;
+      } catch {
+        return r.statusText || `Error ${r.status}`;
+      }
+    }
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? "stayhub-file";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return null;
+  } catch {
+    return `Cannot reach the StayHub server at ${API_URL}. Is the backend running?`;
+  }
+}
+
 export async function login(username: string, password: string) {
   const data = await api<{ access: string; refresh: string }>(
     "/api/auth/token/",

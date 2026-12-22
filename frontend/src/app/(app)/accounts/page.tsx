@@ -2,10 +2,14 @@
 
 import { Landmark, Search } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 
+import { Exports, GstReturn } from "@/components/accounting/exports";
+import { LedgerNames } from "@/components/accounting/ledgers";
 import { RestaurantBills } from "@/components/restaurant/sales";
 import { PageTitle } from "@/components/shell";
+import { Tabs } from "@/components/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -20,21 +24,34 @@ import { cn, inr2 } from "@/lib/utils";
 
 type Credit = { accounts: CreditAccount[]; totals: Record<string, number | string>; can_settle: boolean };
 
-/** Accounts & tax: invoice register and what departments / companies owe. */
+const TABS = [
+  { key: "invoices", label: "Invoices" }, { key: "restaurant", label: "Restaurant bills" }, { key: "credit", label: "Department credit" },
+  { key: "gst", label: "GST return" }, { key: "exports", label: "Tally & state accounts" }, { key: "ledgers", label: "Ledger names" },
+];
+
 export default function AccountsPage() {
-  const [tab, setTab] = useState<"invoices" | "restaurant" | "credit">("invoices");
+  return (
+    <Suspense fallback={<p className="text-sm text-mute">Loading…</p>}>
+      <Accounts />
+    </Suspense>
+  );
+}
+
+/** Accounts & tax: bills, department credit, the GST return and the files for Tally and the state system. */
+function Accounts() {
+  const router = useRouter();
+  const wanted = useSearchParams().get("tab");
+  const tab = TABS.some((t) => t.key === wanted) ? wanted! : "invoices";
   return (
     <div>
-      <PageTitle title="Accounts & tax" subtitle="GST invoices and credit notes of every guest house in your area, and department credit." />
-      <div className="mb-4 flex gap-1.5">
-        {([["invoices", "Invoices"], ["restaurant", "Restaurant bills"], ["credit", "Department credit"]] as const).map(([k, label]) => (
-          <button key={k} onClick={() => setTab(k)}
-            className={cn("rounded-full border px-3.5 py-1.5 text-sm font-medium transition", tab === k ? "border-acc bg-acc text-white" : "border-line bg-card text-mute hover:text-ink")}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {tab === "invoices" ? <Invoices /> : tab === "restaurant" ? <FoodBills /> : <CreditTab />}
+      <PageTitle title="Accounts & tax" subtitle="Bills, department credit, GST return and accounting files of every guest house in your area." />
+      <Tabs tabs={TABS} value={tab} onChange={(k) => router.push(`/accounts?tab=${k}`)} />
+      {tab === "invoices" && <Invoices />}
+      {tab === "restaurant" && <FoodBills />}
+      {tab === "credit" && <CreditTab />}
+      {tab === "gst" && <GstReturn />}
+      {tab === "exports" && <Exports />}
+      {tab === "ledgers" && <LedgerNames />}
     </div>
   );
 }

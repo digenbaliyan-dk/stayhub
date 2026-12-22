@@ -26,6 +26,8 @@ StayHub web addresses.
                             (see apps/nightaudit/api.py)
     /api/rates/...          price calendar, rate card, rate changes, meal prices, rules (see apps/tariffs/api.py)
     /api/channels/...       booking sites: room mapping, updates, bookings received (see apps/channels/api.py)
+    /api/reports/...        management figures and reports, as Excel or PDF (see apps/reports/api.py)
+    /api/accounting/...     files for Tally, the state accounts system and the GST return
     /api/docs/              interactive API documentation (Swagger)
 """
 
@@ -51,6 +53,7 @@ from apps.core.dashboard import dashboard_summary
 from apps.core.scoping import can_view
 from apps.nightaudit.api import NightAuditViewSet
 from apps.org.api import PropertyViewSet
+from apps.reports.api import AccountingViewSet, ReportsViewSet
 from apps.restaurant.api import (KitchenViewSet, MenuViewSet, OrderViewSet, RestaurantBillViewSet,
                                  TableViewSet)
 from apps.tariffs.api import RatesViewSet
@@ -84,6 +87,8 @@ router.register("restaurant/tables", TableViewSet, basename="rst-tables")
 router.register("night-audit", NightAuditViewSet, basename="night-audit")
 router.register("rates", RatesViewSet, basename="rates")
 router.register("channels", ChannelsViewSet, basename="channels")
+router.register("reports", ReportsViewSet, basename="reports")
+router.register("accounting", AccountingViewSet, basename="accounting")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",

@@ -35,7 +35,9 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Night audit** | Closing the day at each guest house: guests who did not come or did not leave, open restaurant orders, the day's figures, a cash count by notes, a day-end report (PDF), and a list for head office of who is late. |
 | **Rates & inventory** | A price calendar per guest house, price changes for chosen nights (percent or fixed), limits with approval, seasons, meal prices, the extra percent on each booking site, minimum stay and stop-sell rules, and a history of who changed what. |
 | **OTA channels (test mode)** | Room mapping for MakeMyTrip, Goibibo, Booking.com, Agoda and Expedia; rooms and prices worked out for each site after every booking or price change; bookings, changes and cancellations coming in, with a list of those that need attention. **It is not connected to a real site yet.** |
-| **Tests** | 125 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Reports & MIS** | A management overview (occupancy, ADR, RevPAR, revenue, commission, compared with the period before) and 13 reports, for any dates, cluster or guest house, as Excel or PDF. |
+| **Accounting files** | Double-entry files for Tally (XML) and the state accounts system (Excel, CSV), ledger names and head codes, a warning before the same days go out twice, and GSTR-1 working sheets. |
+| **Tests** | 143 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -116,6 +118,8 @@ These are for trying the system. Before real use, the Super admin changes their 
 * Sign in as `pm.sukhatal`, open **Night audit**: yesterday is waiting to be closed. Mark the guest who never came as a no-show, add the night for the one who stayed on, count the cash and **Close**. Sign in as `ho.admin` and open **Night audit** to see which guest houses are late.
 * Sign in as `pm.sukhatal`, open **Rates & inventory → Change prices** and raise prices by 10% for a weekend: it applies at once. Try 25%: it needs a reason and waits. Sign in as `ho.admin` and approve it under **Approvals**.
 * As `ho.admin`, open **OTA channels → Test booking** and book a room as an Agoda guest. Open the booking, then let the guest add a night or cancel. Under **Messages** one booking failed because its room code is unknown.
+* As `accounts`, open **Reports & MIS**, choose *Last month* or one cluster, and download the **MIS report (PDF)**. Under **All reports** open *Department dues* and take the Excel file.
+* As `accounts`, open **Accounts & tax → Tally & state accounts**: read *Check first*, then make the files. Try the same days again: StayHub asks before it makes them twice.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -224,6 +228,7 @@ stayhub/
 │   │   ├── restaurant/     menu, tables, food orders, kitchen tickets, restaurant bills
 │   │   ├── nightaudit/     business date, day close, day-end report
 │   │   ├── channels/       9. booking sources, room mapping, sending to and receiving from OTAs
+│   │   ├── reports/        reports, GST return sheets, files for Tally and the state system
 │   │   └── system/         10. organisation profile, settings, integrations
 │   └── requirements.txt
 ├── frontend/               Next.js dashboard (src/app has one folder per screen)
@@ -421,6 +426,57 @@ Percent changes are rounded to the nearest Rs 10. Two changes at the same step n
 
 **To go live** you need an agreement with a channel manager company that covers the sites you sell on, its API key, and the hotel and room codes of each guest house. Then its connection is added in `backend/apps/channels/providers.py`, with an internet address where it can deliver bookings.
 
+## Reports & MIS
+
+![Reports overview](docs/screenshots/34-reports-overview.png)
+
+Choose the period and the place at the top; everyone sees only their own part of the organisation. **Overview** shows the main figures against the same number of days before, and **MIS report (PDF)** prints them. **All reports** has 13 reports, each with Excel and PDF:
+
+occupancy and revenue by guest house, cluster summary, daily figures, revenue by type, booking sites and commission, booking register, govt and complimentary stays, cancellations and refunds, money received, GST bill register, department dues, night audit and cash count, rate card.
+
+* **Occupancy** = room nights sold / room nights available (dormitory beds count as rooms). **ADR** = room revenue / nights sold. **RevPAR** = room revenue / nights available. Revenue is before GST.
+* Room revenue is the *booked* price of each night. The accounts use the *bills*, so the two differ while guests are still in house or have no invoice yet.
+
+![All reports](docs/screenshots/35-all-reports.png)
+
+## Tally, state accounts and GST return
+
+![Accounting files](docs/screenshots/36-accounting-files.png)
+
+Open **Accounts & tax**. Property and cluster managers can look; only head office Accounts (and head office admin) makes files.
+
+**First time**
+
+1. **Ledger names** tab: write each ledger as it is named in your Tally, and the state head codes. Cash has one ledger per guest house; tick the box to split others too.
+2. A department whose ledger has another name in Tally: set *Tally ledger name* on the account in Django admin (*Accounts*).
+3. Try the first file in a **test company** in Tally. The files follow Tally's published XML layout but have not been tried in a real Tally yet.
+
+**Every month**
+
+1. **Tally & state accounts** tab: choose the month and read **Check first** (guests without an invoice, days not closed, money kept from cancellations).
+2. **Ledgers (XML)**, then in TallyPrime *Import → Masters*, and choose to ignore ledgers it already has.
+3. **Entries (XML)**, then *Import → Transactions*. Tally lists anything it could not take under *Exceptions*.
+
+| In StayHub | In the books |
+|---|---|
+| Invoice, restaurant bill | Guest or department (debit); income by type, CGST, SGST (credit) |
+| Credit note | The same, reversed |
+| Payment, advance | Cash, UPI, card... (debit); guest or department (credit) |
+| Refund | Reversed |
+| Security deposit | A liability until it is returned or moved to the bill |
+
+StayHub keeps a list of files made. If the same days are chosen again it says who made them and whether anything changed since, and asks you to remove the earlier entries first.
+
+**State accounts system.** The department's file layout is not known yet, so the Excel and CSV files are a plain list: date, guest house, head code, head, debit, credit, details, plus a summary by head.
+
+**GST return** tab: working sheets for GSTR-1 (tables 4, 7, 8, 9B, 12 and 13) for your accountant to check. GST on advances (table 11), sales through booking sites (table 14) and corrections of earlier months are not worked out.
+
+![GST return](docs/screenshots/37-gst-return.png)
+
+**Not in the files:** booking site commission (enter the site's own invoice in Tally), cash sent to the bank, small cash expenses, and purchases. Money kept from a cancelled booking stays in the guests' ledger until Accounts decides on it.
+
+On a demo computer most past stays have no invoice, so the files show far more money received than income.
+
 ## Govt room quota
 
 ![Govt room quota](docs/screenshots/15-govt-quota.png)
@@ -441,7 +497,8 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 1. **Bookings follow-ups**: allotment letter and SMS on booking.
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
 3. **Connect a real channel manager** (rates and the OTA screens are done, in test mode).
-4. **Reports and accounting exports** to Tally and the state accounts system.
+4. **State accounts system**: change the file to the department's own layout once it is known (`backend/apps/reports/state.py`).
+5. **Send the MIS report by email** every day, week or month (needs an email account to send from).
 
 ---
 
