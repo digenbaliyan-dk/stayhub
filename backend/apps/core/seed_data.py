@@ -129,7 +129,12 @@ APPROVAL_LIMITS = [("DISCOUNT", "PM", None, 10, False), ("DISCOUNT", "CLM", None
                    ("DISCOUNT", "HOA", None, 40, True), ("REFUND", "PM", 5000, None, False),
                    ("REFUND", "CLM", 25000, None, False), ("REFUND", "HOA", None, None, True),
                    ("RATE", "PM", None, 15, False), ("RATE", "CLM", None, 15, False), ("GOVT", "PC", None, None, False),
-                   ("GOVT", "SR", None, None, False), ("CREDIT", "HOA", None, None, False)]
+                   ("GOVT", "SR", None, None, False), ("CREDIT", "HOA", None, None, False),
+                   ("BLOCKED", "HOA", None, None, False)]
+
+# Why a guest is put on the block list: code, name.
+BLOCK_REASONS = [("NONPAY", "Non-payment"), ("MISCONDUCT", "Misconduct"), ("DAMAGE", "Damage to property"),
+                 ("FRAUD", "Fake or wrong ID"), ("OTHER", "Other")]
 
 BOOKING_SOURCES = [
     # code, name, type, commission, collects payment, colour

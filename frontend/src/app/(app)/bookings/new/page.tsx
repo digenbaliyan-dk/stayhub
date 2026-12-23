@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
+import { GuestHint, useGuestLookup } from "@/components/guests/lookup";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,7 +34,8 @@ export default function NewBookingPage() {
 
 function NewBooking() {
   const router = useRouter();
-  // The room calendar opens this page with ?property=&check_in=&check_out=&room_category= filled in.
+  // The room calendar opens this page with ?property=&check_in=&check_out=&room_category= filled in,
+  // a guest's page with ?guest=&mobile=.
   const params = useSearchParams();
   const opts = useApi<Options>("/api/bookings/options/");
   const o = opts.data;
@@ -47,7 +49,7 @@ function NewBooking() {
     meal_plan: "", discount_type: "", discount_percent: "", account: "", govt_grade: "", requisition_ref: "", ota_ref: "", pay_at_desk: false,
     purpose: "", special_requests: "",
   });
-  const [guest, setGuest] = useState({ full_name: "", mobile: "", email: "", city: "", designation: "", id_proof_type: "", id_proof_no: "" });
+  const [guest, setGuest] = useState({ full_name: params.get("guest") ?? "", mobile: params.get("mobile") ?? "", email: "", city: "", designation: "", id_proof_type: "", id_proof_no: "" });
   const [advance, setAdvance] = useState({ amount: "", mode: "", reference: "" });
   const [rooms, setRooms] = useState<Record<number, number>>(() => {
     const c = Number(params.get("room_category"));
@@ -116,6 +118,8 @@ function NewBooking() {
     }
   }
 
+  const known = useGuestLookup(guest.mobile);
+  const waits = [...(quote?.approvals_needed ?? []), ...(known?.blocked && !known.may_allow ? ["The guest is on the block list."] : [])];
   const problems = quote ? Object.values(quote.problems) : [];
   const ready = !!quote && !problems.length && guest.full_name && guest.mobile && source;
 
@@ -201,6 +205,7 @@ function NewBooking() {
             <CardBody className="grid gap-4 sm:grid-cols-2">
               <Field label="Full name"><Input value={guest.full_name} onChange={setG("full_name")} placeholder="Name as on ID" /></Field>
               <Field label="Mobile"><Input inputMode="tel" value={guest.mobile} onChange={setG("mobile")} placeholder="98765 43210" /></Field>
+              <GuestHint found={known} name={guest.full_name} onUse={(g) => setGuest({ ...guest, full_name: g.full_name, email: g.email || guest.email, city: g.city || guest.city, designation: g.designation || guest.designation })} />
               <Field label="Email"><Input type="email" value={guest.email} onChange={setG("email")} /></Field>
               <Field label="City"><Input value={guest.city} onChange={setG("city")} /></Field>
               <Field label="ID proof" hint={cat?.needs_id ? "Needed at check-in; can be added then." : undefined}>
@@ -285,10 +290,10 @@ function NewBooking() {
                   {problems.map((p) => (
                     <p key={p} className="flex gap-2 rounded-xl bg-red-50 px-3 py-2 text-red-700"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{p}</p>
                   ))}
-                  {quote.approvals_needed.length > 0 ? (
+                  {waits.length > 0 ? (
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">
                       <p className="font-semibold">Will wait for approval</p>
-                      <ul className="mt-1 list-disc pl-4 text-xs">{quote.approvals_needed.map((a) => <li key={a}>{a}</li>)}</ul>
+                      <ul className="mt-1 list-disc pl-4 text-xs">{waits.map((a) => <li key={a}>{a}</li>)}</ul>
                       <p className="mt-1 text-xs">The rooms are held meanwhile.</p>
                     </div>
                   ) : !problems.length && (
@@ -298,7 +303,7 @@ function NewBooking() {
               )}
               <div className="pt-2"><ErrorNote error={error} /></div>
               <Button className="w-full" size="lg" disabled={!ready || saving} onClick={save}>
-                {saving ? "Saving…" : quote?.approvals_needed.length ? "Send for approval" : "Confirm booking"}
+                {saving ? "Saving…" : waits.length ? "Send for approval" : "Confirm booking"}
               </Button>
               {o && !o.my_limits.govt_rate_eligible && isGovt && <Badge tone="amber">You are not govt-rate eligible</Badge>}
             </CardBody>

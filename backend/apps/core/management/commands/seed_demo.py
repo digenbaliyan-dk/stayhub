@@ -244,7 +244,7 @@ class Command(BaseCommand):
                                   ("DEPT-DM-NTL", "District Administration, Nainital", "G-B")]:
             upsert(Account, {"code": code}, name=name, type=govt, govt_grade=GovtGrade.objects.get(code=grade),
                    payment_terms_days=30)
-        codes(GuestBlockReason, [("NONPAY", "Non-payment"), ("MISCONDUCT", "Misconduct"), ("FRAUD", "Fraud")])
+        codes(GuestBlockReason, D.BLOCK_REASONS)
 
     # 6 ---------------------------------------------------------------
     def tariffs(self):
@@ -362,6 +362,9 @@ class Command(BaseCommand):
         for key, value, desc in D.NIGHT_AUDIT_SETTINGS:  # kept if the Super admin has changed them
             GeneralSetting.objects.get_or_create(key=key, defaults={"value": value, "value_type": "time",
                                                                     "description": desc})
+        GeneralSetting.objects.get_or_create(key="guest_vip_spend", defaults={
+            "value": "40000", "value_type": "int",
+            "description": "Guests who spent this much (Rs) are listed with the VIPs. 0 = only those marked VIP"})
         for kind in ["sms", "whatsapp", "email", "tally", "state_accounts", "channel_manager"]:
             IntegrationSetting.objects.get_or_create(kind=kind, defaults={"is_active": False})
         for code, name, typ in [("INV-EN", "Tax invoice", "invoice"), ("RCP-EN", "Receipt", "receipt"),

@@ -143,9 +143,11 @@ export default function BookingPage() {
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title="Guest" />
+            <CardHeader title="Guest" action={me?.menu.some((m) => m.code === "GUESTS") && <Link href={`/guests/${d.guest.id}`} className="text-sm font-semibold text-acc">Profile</Link>} />
             <CardBody className="space-y-1 text-sm">
-              <p className="font-semibold text-ink">{d.guest.full_name}</p>
+              <p className="font-semibold text-ink">{d.guest.full_name}{d.guest.is_vip && <Badge tone="amber" className="ml-2">VIP</Badge>}{d.guest.blocked && <Badge tone="red" className="ml-2">Blocked</Badge>}</p>
+              {d.guest.blocked && <p className="text-bad">{d.guest.blocked}</p>}
+              {d.guest.staff_note && <p className="whitespace-pre-line rounded-xl bg-bg px-3 py-2 text-ink">{d.guest.staff_note}</p>}
               <p className="text-mute">{d.guest.mobile}{d.guest.email && ` · ${d.guest.email}`}</p>
               {d.guest.designation && <p className="text-mute">{d.guest.designation}</p>}
               {d.guest.city && <p className="text-mute">{d.guest.city}</p>}
@@ -221,7 +223,7 @@ function ModifyDialog({ d, onClose, onDone }: DialogProps) {
   async function save() {
     const [, err] = await post(`/api/bookings/${d.id}/`, {
       check_in: f.check_in, check_out: f.check_out, adults: f.adults, children: f.children,
-      special_requests: f.special_requests, guest: { mobile: f.mobile, email: f.email },
+      special_requests: f.special_requests, guest: { email: f.email, ...(f.mobile !== d.guest.mobile && { mobile: f.mobile }) }, // a booking site may send no mobile
     }, "PATCH");
     if (err) setError(err);
     else onDone();
@@ -307,6 +309,9 @@ function CheckInDialog({ d, o, onClose, onDone }: DialogProps) {
           </Field>
           <Field label="ID number"><Input value={idNo} onChange={(e) => setIdNo(e.target.value)} /></Field>
         </div>
+        {(d.guest.blocked || d.guest.is_vip || d.guest.staff_note) && (
+          <p className="whitespace-pre-line rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{[d.guest.is_vip && "VIP guest.", d.guest.blocked && `On the block list: ${d.guest.blocked}.`, d.guest.staff_note].filter(Boolean).join(" ")}</p>
+        )}
         {d.lines.map((l, i) => (
           <Field key={l.id} label={`Room ${i + 1}: ${l.room_category_name}`}>
             <Select className="w-full" value={pick[l.id] ?? ""} onChange={(e) => setPick({ ...pick, [l.id]: e.target.value })}>

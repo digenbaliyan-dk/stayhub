@@ -68,7 +68,7 @@ export type Line = {
 };
 
 export type BookingDetail = BookingRow & {
-  guest: { id: number; full_name: string; mobile: string; email: string; id_proof_type: number | null; id_proof_type_name: string; id_proof_no: string; address: string; city: string; designation: string };
+  guest: { id: number; full_name: string; mobile: string; email: string; id_proof_type: number | null; id_proof_type_name: string; id_proof_no: string; address: string; city: string; designation: string; is_vip: boolean; staff_note: string; blocked: string };
   members: Member[];
   has_letter: boolean;
   govt_grade_name: string;

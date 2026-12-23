@@ -29,6 +29,7 @@ StayHub web addresses.
     /api/reports/...        management figures and reports, as Excel or PDF (see apps/reports/api.py)
     /api/accounting/...     files for Tally, the state accounts system and the GST return
     /api/corporate/...      department and company accounts, letters asking for rooms (see apps/corporate/api.py)
+    /api/guests/...         guest list, stay history, VIP, notes, block list (see apps/guests/api.py)
     /api/docs/              interactive API documentation (Swagger)
 """
 
@@ -50,6 +51,7 @@ from apps.bookings.api import ApprovalViewSet, BookingViewSet, GovtQuotaViewSet
 from apps.channels.api import ChannelsViewSet
 from apps.core.api import register_app_masters
 from apps.corporate.api import AccountViewSet, RequisitionViewSet
+from apps.guests.api import GuestViewSet
 from apps.housekeeping.api import HKRoomViewSet, LinenViewSet, LostFoundViewSet, TaskViewSet, TicketViewSet
 from apps.core.dashboard import dashboard_summary
 from apps.core.scoping import can_view
@@ -69,6 +71,7 @@ router = DefaultRouter()
 router.register("users", UserViewSet, basename="users")
 router.register("properties", PropertyViewSet, basename="properties")
 router.register("bookings", BookingViewSet, basename="bookings")
+router.register("guests", GuestViewSet, basename="guests")
 router.register("approvals", ApprovalViewSet, basename="approvals")
 router.register("govt-quotas", GovtQuotaViewSet, basename="govt-quotas")
 router.register("folios", FolioViewSet, basename="folios")

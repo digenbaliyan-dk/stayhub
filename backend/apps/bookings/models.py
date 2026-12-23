@@ -30,11 +30,21 @@ from django.utils import timezone
 from apps.core.models import ActiveModel, AuditModel, Level
 
 
+def mobile_key(mobile: str) -> str:
+    """The last 10 digits, so "+91 98765 43210" and "9876543210" are the same number. Empty if too short to tell."""
+    digits = "".join(c for c in mobile or "" if c in "0123456789")
+    return digits[-10:] if len(digits) >= 8 else ""
+
+
 class Guest(AuditModel):
-    """A guest profile, shared by every guest house. Found again by mobile number."""
+    """
+    A guest profile, shared by every guest house. Found again by mobile number and name (a family may
+    share one number). Notes, VIP and the block list count everywhere; stays are shown by the usual scope.
+    """
 
     full_name = models.CharField(max_length=150)
     mobile = models.CharField(max_length=15, db_index=True)
+    mobile_key = models.CharField(max_length=10, blank=True, default="", editable=False, db_index=True)
     email = models.EmailField(blank=True)
     id_proof_type = models.ForeignKey("geography.IdProofType", null=True, blank=True, on_delete=models.PROTECT)
     id_proof_no = models.CharField("ID proof number", max_length=40, blank=True)
@@ -42,8 +52,17 @@ class Guest(AuditModel):
     city = models.CharField(max_length=80, blank=True)
     nationality = models.ForeignKey("geography.Nationality", null=True, blank=True, on_delete=models.PROTECT)
     designation = models.CharField(max_length=120, blank=True, help_text="For govt guests, e.g. Deputy Secretary")
+    is_vip = models.BooleanField("VIP", default=False)
+    staff_note = models.TextField(blank=True, help_text="For staff, e.g. prefers the ground floor.")
+    # The block list: a new booking for a blocked guest waits for head office (see guests.py).
     is_blocked = models.BooleanField(default=False)
+    block_reason = models.ForeignKey("guests.GuestBlockReason", null=True, blank=True, on_delete=models.PROTECT)
+    block_note = models.CharField(max_length=200, blank=True)
+    blocked_at = models.DateTimeField(null=True, blank=True)
+    blocked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
 
+    EDIT_LEVEL = Level.DESK
     MODULE = "GUESTS"
 
     class Meta:
@@ -51,6 +70,39 @@ class Guest(AuditModel):
 
     def __str__(self):
         return f"{self.full_name} ({self.mobile})"
+
+    def save(self, *args, **kwargs):
+        self.mobile_key = mobile_key(self.mobile)
+        fields = kwargs.get("update_fields")
+        if fields is not None and "mobile" in fields:
+            kwargs["update_fields"] = {*fields, "mobile_key"}
+        super().save(*args, **kwargs)
+
+
+class GuestLog(models.Model):
+    """Who blocked, unblocked or marked a guest, and what they changed. Never edited."""
+
+    class Action(models.TextChoices):
+        BLOCK = "BLOCK", "Blocked"
+        UNBLOCK = "UNBLOCK", "Taken off the block list"
+        VIP = "VIP", "Marked as VIP"
+        NOT_VIP = "NOT_VIP", "VIP mark removed"
+        NOTE = "NOTE", "Note for staff changed"
+        DETAILS = "DETAILS", "Details changed"
+
+    guest = models.ForeignKey(Guest, on_delete=models.CASCADE, related_name="log")
+    action = models.CharField(max_length=8, choices=Action.choices)
+    text = models.CharField(max_length=300, blank=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    at = models.DateTimeField(auto_now_add=True)
+
+    MODULE = "GUESTS"
+
+    class Meta:
+        ordering = ["-at", "-id"]
+
+    def __str__(self):
+        return f"{self.get_action_display()}: {self.guest}"
 
 
 class Booking(AuditModel):
@@ -214,7 +266,7 @@ class GroupMember(models.Model):
 
 
 class ApprovalRequest(models.Model):
-    """Something in a booking that needs a higher authority: govt rate, discount, credit or refund."""
+    """Something in a booking that needs a higher authority: govt rate, discount, credit, blocked guest or refund."""
 
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending"
