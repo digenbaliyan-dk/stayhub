@@ -73,6 +73,11 @@ class Account(MasterModel):
 
     EDIT_LEVEL = Level.HEAD_OFFICE
     MODULE = "CORPORATE"
+    # The Super admin alone decides who gets govt rates (0 = above every level).
+    FIELD_EDIT_LEVELS = {"govt_grade": 0}
+
+    class Meta(MasterModel.Meta):
+        verbose_name = "department or company account"
 
 
 class AccountContact(ActiveModel):

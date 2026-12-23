@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, CalendarRange, IndianRupee, ReceiptText, LogIn, LogOut, UserX, XCircle } from "lucide-react";
+import { ArrowLeft, CalendarRange, FileText, IndianRupee, Pencil, ReceiptText, LogIn, LogOut, UserX, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -11,15 +11,16 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ErrorNote, Field } from "@/components/ui/field";
-import { Input, Select } from "@/components/ui/input";
+import { Input, Select, Textarea } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import { api } from "@/lib/api";
+import { api, openPdf } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { type BookingDetail, type Options, RATE_LABEL, STATUS_TONE, fmtDate, fmtDateTime } from "@/lib/bookings";
+import { membersFrom, membersText } from "@/lib/corporate";
 import { useApi } from "@/lib/useApi";
 import { inr } from "@/lib/utils";
 
-type Dialog = null | "modify" | "cancel" | "check_in" | "check_out" | "pay" | "no_show";
+type Dialog = null | "modify" | "cancel" | "check_in" | "check_out" | "pay" | "no_show" | "members";
 
 async function post<T>(path: string, body: unknown, method = "POST"): Promise<[T | null, string | null]> {
   try {
@@ -34,6 +35,7 @@ export default function BookingPage() {
   const b = useApi<BookingDetail>(`/api/bookings/${id}/`);
   const opts = useApi<Options>("/api/bookings/options/");
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const { me } = useAuth();
   const d = b.data;
   const close = () => setDialog(null);
@@ -57,6 +59,7 @@ export default function BookingPage() {
           {(d.status === "CHECKED_IN" || d.status === "CHECKED_OUT" || d.status === "CONFIRMED") && me?.menu.some((m) => m.code === "FRONTDESK") && (
             <Link href={`/front-desk/${d.id}`}><Button variant="outline"><ReceiptText className="h-4 w-4" /> Folio & bill</Button></Link>
           )}
+          {d.has_letter && <Button variant="outline" onClick={async () => setPdfError(await openPdf(`/api/bookings/${d.id}/letter/`))}><FileText className="h-4 w-4" /> Allotment letter</Button>}
           {can("check_in") && <Button onClick={() => setDialog("check_in")}><LogIn className="h-4 w-4" /> Check in</Button>}
           {can("check_out") && <Button onClick={() => setDialog("check_out")}><LogOut className="h-4 w-4" /> Check out</Button>}
           {can("pay") && <Button variant="outline" onClick={() => setDialog("pay")}><IndianRupee className="h-4 w-4" /> Payment</Button>}
@@ -66,6 +69,7 @@ export default function BookingPage() {
         </div>
       </PageTitle>
 
+      {pdfError && <div className="mb-4"><ErrorNote error={pdfError} /></div>}
       {d.channel_notes.map((n) => <p key={n} className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700"><b>{d.source_name}:</b> {n}</p>)}
 
       {d.approvals.some((a) => a.status === "PENDING") && (
@@ -87,7 +91,7 @@ export default function BookingPage() {
               <Item k="Guests" v={`${d.adults} adult${d.adults > 1 ? "s" : ""}${d.children ? `, ${d.children} children` : ""}`} />
               <Item k="Booked through" v={d.source_name + (d.ota_ref ? ` (${d.ota_ref})` : "")} />
               <Item k="Meals" v={d.meal_plan_name} />
-              <Item k="Bill to" v={d.account_name || "Guest pays"} />
+              <Item k="Bill to" v={d.account_name ? d.account_name + (d.pay_at_desk ? " (paid at the guest house)" : "") : "Guest pays"} />
               {d.govt_grade_name && <Item k="Govt grade" v={d.govt_grade_name} />}
               {d.requisition_ref && <Item k="Requisition no." v={d.requisition_ref} />}
               {d.purpose && <Item k="Purpose" v={d.purpose} />}
@@ -148,6 +152,17 @@ export default function BookingPage() {
               <p className="text-mute">ID: {d.guest.id_proof_no ? `${d.guest.id_proof_type_name} ${d.guest.id_proof_no}` : "not given yet"}</p>
             </CardBody>
           </Card>
+          {(d.members.length > 0 || can("members")) && (
+            <Card>
+              <CardHeader title="Others in the group" subtitle={d.members.length ? `${d.members.length + 1} people with the leader` : "No names yet"} />
+              <CardBody className="text-sm">
+                <ol className="space-y-1">
+                  {d.members.map((m, i) => <li key={i}>{m.name}{m.designation && <span className="text-mute">, {m.designation}</span>}</li>)}
+                </ol>
+                {can("members") && <Button size="sm" variant="outline" className={d.members.length ? "mt-3" : ""} onClick={() => setDialog("members")}><Pencil className="h-3.5 w-3.5" /> {d.members.length ? "Change names" : "Add names"}</Button>}
+              </CardBody>
+            </Card>
+          )}
           {(d.payments.length > 0 || d.approvals.some((a) => a.status !== "PENDING")) && (
             <Card>
               <CardHeader title="History" />
@@ -176,6 +191,7 @@ export default function BookingPage() {
           {dialog === "cancel" && <CancelDialog d={d} o={opts.data} onClose={close} onDone={done} />}
           {dialog === "check_in" && <CheckInDialog d={d} o={opts.data} onClose={close} onDone={done} />}
           {(dialog === "check_out" || dialog === "pay") && <PayDialog d={d} o={opts.data} checkout={dialog === "check_out"} onClose={close} onDone={done} />}
+          {dialog === "members" && <MembersDialog d={d} onClose={close} onDone={done} />}
           {dialog === "no_show" && <NoShowDialog d={d} onClose={close} onDone={done} />}
         </>
       )}
@@ -321,7 +337,7 @@ function PayDialog({ d, o, checkout, onClose, onDone }: DialogProps & { checkout
   }
   return (
     <Modal title={checkout ? "Check out" : "Record payment"} onClose={onClose}
-      subtitle={`Balance ${inr(due)}${checkout && d.account_name ? `. Anything unpaid is billed to ${d.account_name}.` : ""}`}
+      subtitle={`Balance ${inr(due)}${checkout && d.account_name && !d.pay_at_desk ? `. Anything unpaid is billed to ${d.account_name}.` : ""}`}
       footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button disabled={!checkout && (!Number(amount) || !mode)} onClick={save}>{checkout ? "Check out" : "Save payment"}</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Amount (₹)"><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
@@ -333,6 +349,23 @@ function PayDialog({ d, o, checkout, onClose, onDone }: DialogProps & { checkout
         </Field>
         <Field label="Reference" className="sm:col-span-2"><Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UPI / card / cheque no." /></Field>
       </div>
+      <div className="mt-4"><ErrorNote error={error} /></div>
+    </Modal>
+  );
+}
+
+function MembersDialog({ d, onClose, onDone }: Omit<DialogProps, "o">) {
+  const [text, setText] = useState(membersText(d.members));
+  const [error, setError] = useState<string | null>(null);
+  async function save() {
+    const [, err] = await post(`/api/bookings/${d.id}/members/`, { members: membersFrom(text) });
+    if (err) setError(err);
+    else onDone();
+  }
+  return (
+    <Modal title="Others in the group" subtitle={`${d.guest.full_name} is the leader. The booking is for ${d.adults + d.children} people.`} onClose={onClose}
+      footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={save}>Save names</Button></>}>
+      <Field label="One person per line" hint="Name, then a comma and the designation if there is one."><Textarea className="min-h-40" value={text} onChange={(e) => setText(e.target.value)} /></Field>
       <div className="mt-4"><ErrorNote error={error} /></div>
     </Modal>
   );

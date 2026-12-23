@@ -77,6 +77,9 @@ class Booking(AuditModel):
     source = models.ForeignKey("sales_channels.BookingSource", on_delete=models.PROTECT)
     account = models.ForeignKey("guests.Account", null=True, blank=True, on_delete=models.PROTECT,
                                 help_text="Department or company to bill, if any.")
+    pay_at_desk = models.BooleanField("Pay at the guest house", default=False,
+                                      help_text="The bill is in the account's name but is paid at check-out, "
+                                                "so it does not use the account's credit.")
     govt_grade = models.ForeignKey("guests.GovtGrade", null=True, blank=True, on_delete=models.PROTECT)
     requisition_ref = models.CharField("Requisition / letter no.", max_length=80, blank=True)
     ota_ref = models.CharField("OTA booking reference", max_length=60, blank=True)
@@ -196,8 +199,22 @@ class BookingRoom(models.Model):
         return Decimal(self.night_rates.get(night.isoformat(), self.rate))
 
 
+class GroupMember(models.Model):
+    """One more person in a group or official booking. The leader is the booking's guest."""
+
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="members")
+    name = models.CharField(max_length=150)
+    designation = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.name}, {self.designation}" if self.designation else self.name
+
+
 class ApprovalRequest(models.Model):
-    """Something in a booking that needs a higher authority: govt rate, discount or refund."""
+    """Something in a booking that needs a higher authority: govt rate, discount, credit or refund."""
 
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending"
