@@ -66,6 +66,8 @@ class Command(BaseCommand):
         user.is_superuser = user.is_staff = user.is_active = True
         user.govt_rate_eligible = True
         user.set_password(password)
+        user.must_change_password = False
+        user.failed_logins, user.locked_until = 0, None
         user.save()
         self.stdout.write(self.style.SUCCESS(
             f"Super admin {username} {'created' if created else 'updated'}. Sign in with it to add other users."))

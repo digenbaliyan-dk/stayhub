@@ -5,9 +5,19 @@ Secrets such as API keys live in a vault or environment variable; these tables
 only store a reference to them.
 """
 
+import re
+
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from apps.core.models import ActiveModel, MasterModel
+
+
+def check_key_name(value: str) -> None:
+    """A key itself must never be saved here, only the name it has on the server."""
+    if value and not re.fullmatch(r"[A-Z][A-Z0-9_]*", value):
+        raise ValidationError({"key_reference": "Write only the name of the key, in capitals, e.g. SMS_API_KEY. Do not paste "
+                                                "the key itself: it goes into the .env file on the server."})
 
 
 class OrganisationProfile(ActiveModel):
@@ -61,6 +71,9 @@ class IntegrationSetting(ActiveModel):
     def __str__(self):
         return self.get_kind_display()
 
+    def clean(self):
+        check_key_name(self.key_reference)
+
 
 class DocumentTemplate(MasterModel):
     TYPES = [("invoice", "Invoice"), ("receipt", "Receipt"), ("allotment", "Allotment letter"),
@@ -71,3 +84,33 @@ class DocumentTemplate(MasterModel):
     layout = models.TextField(blank=True, help_text="HTML template")
 
     MODULE = "SUPERADMIN"
+
+
+class ActivityLog(models.Model):
+    """Who changed what. Written by activity.py; nobody can change or delete a line."""
+
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+    user = models.ForeignKey("users.User", null=True, on_delete=models.SET_NULL, related_name="+")
+    who = models.CharField(max_length=160)  # the name and login at that time
+    area = models.CharField(max_length=40, db_index=True)
+    text = models.CharField(max_length=300)
+    changes = models.JSONField(default=list)  # [{"field", "old", "new"}]
+    ip = models.GenericIPAddressField(null=True)
+
+    MODULE = "SUPERADMIN"
+
+    class Meta:
+        ordering = ["-id"]
+        verbose_name = "activity log line"
+        verbose_name_plural = "activity log"
+
+    def __str__(self):
+        return self.text
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            raise ValidationError("The activity log cannot be changed.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("The activity log cannot be deleted.")

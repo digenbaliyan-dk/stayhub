@@ -5,7 +5,8 @@ Load the starting masters and demo users.
     python manage.py seed_demo --no-demo-users  the same without demo users (for a live server;
                                                 then run create_superadmin)
 
-Safe to run more than once: existing rows are updated, not duplicated.
+Safe to run more than once: existing rows are updated, not duplicated. That also puts role rights,
+approval limits and tax rates back to the starting values; add --if-empty to leave them alone.
 Demo users all get the password in DEMO_PASSWORD (default "StayHub@2026").
 Change or deactivate them before real use.
 """
@@ -69,8 +70,15 @@ class Command(BaseCommand):
         parser.add_argument("--no-demo-users", action="store_true",
                             help="Load masters and guest houses only, no demo logins (for a live server).")
 
+        parser.add_argument("--if-empty", action="store_true",
+                            help="Do nothing when the guest houses are already loaded, so that rights, limits and tax "
+                                 "rates changed since then are kept.")
+
     @transaction.atomic
     def handle(self, *args, **opts):
+        if opts["if_empty"] and Property.objects.exists():
+            self.stdout.write("Guest houses are already loaded: nothing changed.")
+            return
         self.geography()
         self.org()
         self.users_and_roles()

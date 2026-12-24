@@ -33,6 +33,8 @@ StayHub web addresses.
     /api/guests/...         guest list, stay history, VIP, notes, block list (see apps/guests/api.py)
     /api/feedback/...       reviews, replies, survey links to send (see apps/feedback/api.py)
     /api/survey/<token>/    the survey a guest opens after the stay (no login)
+    /api/auth/change-password/   a user sets their own new password
+    /api/super-admin/...    clusters, role rights and limits, tax, settings, activity log (see apps/system/api.py)
     /api/docs/              interactive API documentation (Swagger)
 """
 
@@ -46,7 +48,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework.routers import DefaultRouter
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.views import TokenRefreshView
 
 from apps.billing.api import (FolioViewSet, GatewayOrderViewSet, InvoiceViewSet, PaymentViewSet, cash_report,
                               credit_outstanding, credit_settle)
@@ -66,7 +68,8 @@ from apps.reports.api import AccountingViewSet, ReportsViewSet
 from apps.restaurant.api import (KitchenViewSet, MenuViewSet, OrderViewSet, RestaurantBillViewSet,
                                  TableViewSet)
 from apps.tariffs.api import RatesViewSet
-from apps.users.api import UserViewSet, me
+from apps.system.api import SuperAdminViewSet
+from apps.users.api import SignInView, UserViewSet, change_password, me
 
 admin.site.site_header = "StayHub administration"
 admin.site.site_title = "StayHub"
@@ -103,6 +106,7 @@ router.register("form-c", FormCViewSet, basename="form-c")
 router.register("corporate/accounts", AccountViewSet, basename="corporate-accounts")
 router.register("corporate/requisitions", RequisitionViewSet, basename="corporate-requisitions")
 router.register("feedback", FeedbackViewSet, basename="feedback")
+router.register("super-admin", SuperAdminViewSet, basename="super-admin")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",
@@ -132,9 +136,10 @@ health.cls.authentication_classes = []
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/health/", health),
-    path("api/auth/token/", TokenObtainPairView.as_view(), name="token"),
+    path("api/auth/token/", SignInView.as_view(), name="token"),
     path("api/auth/token/refresh/", TokenRefreshView.as_view(), name="token-refresh"),
     path("api/auth/me/", me),
+    path("api/auth/change-password/", change_password),
     path("api/dashboard/summary/", dashboard_summary),
     path("api/masters/", masters_catalogue),
     path("api/credit/", credit_outstanding),

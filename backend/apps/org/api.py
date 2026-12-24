@@ -23,6 +23,7 @@ from rest_framework.response import Response
 from apps.core.api import ScopedModelViewSet
 from apps.core.models import Level
 from apps.core.scoping import can_create_model, locked_fields, scope_queryset
+from apps.system.activity import record
 from apps.rooms.models import BlockFloor, PropertyRoomCategory, Room, RoomCategory, RoomStatus, refresh_inventory
 
 from .models import Cluster, OrgUnit, Property
@@ -159,6 +160,8 @@ class PropertyViewSet(ScopedModelViewSet):
                     for n in numbers
                 ])
                 refresh_inventory(prop.id)
+                record(f"{prop.name}: {len(numbers)} {cat.short_name} rooms added, {numbers[0]} to {numbers[-1]}",
+                       "Guest houses")
         except IntegrityError:
             raise serializers.ValidationError({"first_room_no": "Some of these room numbers already exist."})
         return Response({"added": len(numbers), "room_nos": numbers}, status=status.HTTP_201_CREATED)

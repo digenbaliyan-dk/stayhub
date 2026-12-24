@@ -41,7 +41,8 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Corporate & govt** | Letters asking for rooms from departments and companies, allotment and regret letters (PDF), group bookings with every name, accounts with contacts, credit limit and agreed discount, and a statement of account (PDF, Excel). |
 | **Guests** | Everyone who booked, from every source, with stays, nights and spend; notes for staff, VIPs, a block list whose bookings wait for head office, a returning-guest hint on a new booking, and an optional ID photo and Form C for foreign guests. |
 | **Feedback** | A one-minute survey the guest opens on the phone after the stay, reviews from Google and booking sites typed in, replies to unhappy guests, ratings by guest house, and a list of guests still to ask. |
-| **Tests** | 208 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Super admin** | One screen for the whole organisation: what is still to set up, clusters, guest houses open or closed, what each role may open and approve, GST rates, sign-in rules, provider connections, and a log of who changed what. |
+| **Tests** | 228 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -82,7 +83,7 @@ To stop StayHub, close the two black windows.
 
 ### Updating from an earlier ZIP
 
-Unzip the new ZIP over the old folder (keep `backend\db.sqlite3`, `backend\private_files` and `backend\.venv`), then start StayHub as usual. `start-backend.bat` installs any new Python package and updates the database by itself. Then run `npm install` once in the `frontend` folder (or run `setup-windows.bat` again, which does both).
+Unzip the new ZIP over the old folder (keep `backend\db.sqlite3`, `backend\private_files` and `backend\.venv`), then start StayHub as usual. `start-backend.bat` installs any new Python package and updates the database by itself. Then run `npm install` once in the `frontend` folder (or run `setup-windows.bat` again, which does both). Everyone signs in once more after the update that brings the Super admin screen.
 
 ### Demo accounts
 
@@ -131,6 +132,8 @@ These are for trying the system. Before real use, the Super admin changes their 
 * As `fd.sukhatal`, open **Feedback → Ask guests** and click **Copy message** for a guest. Paste the link from it into the browser: that is the page the guest sees. Give 2 stars and send. As `pm.sukhatal`, the **Dashboard** now shows a low rating without a reply: open it and write one.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * As `pm.sukhatal`, open **Masters → Block and floors** and click **Add**: the new block can then be chosen when you add rooms. As `ho.admin`, open *Cancellation and refund policies* and click the pencil to change how much is given back.
+* As `superadmin`, open **Super admin**. Under *Roles & limits* give Front desk *View only* on Reports & MIS, save, and sign in as `fd.sukhatal`: the page is now in the menu. Back as `superadmin`, *Activity log* shows who changed it, from what, to what.
+* As `superadmin`, add a user in **Users & rights** and sign in as that user: StayHub asks for a new password first.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
 
@@ -191,7 +194,7 @@ python manage.py seed_demo --no-demo-users
 python manage.py create_superadmin
 ```
 
-`seed_demo --no-demo-users` loads the masters and the 49 guest houses with their rooms, but no logins. `create_superadmin` asks for a username and a password (typed twice, never shown) and creates the one Super admin. That person then signs in and creates every other user from **Users & rights**. Run `create_superadmin` again with the same username to reset a forgotten Super admin password.
+`seed_demo --no-demo-users` loads the masters and the 49 guest houses with their rooms, but no logins. `create_superadmin` asks for a username and a password (typed twice, never shown) and creates the one Super admin. That person then signs in and creates every other user from **Users & rights**. Each new user chooses their own password at the first sign-in. Run `create_superadmin` again with the same username to reset a forgotten Super admin password.
 
 ---
 
@@ -225,7 +228,7 @@ If any row has a mistake, nothing is saved and the rows to fix are listed. More 
 ## How the access rules work
 
 * **Org units** form a tree: *Uttarakhand Tourism (State HQ)* > *KMVN Head Office* > *6 clusters* > *49 guest houses*. Each user is attached to one unit and sees that unit and everything under it.
-* **Roles** (Super admin, Head office admin, Cluster manager, Property manager, Front desk, Housekeeping, and others) give *Full*, *View only* or *No access* to each module. The Super admin can change these under **Masters → Roles / Role permissions**, or give one user an exception (*User permission overrides*).
+* **Roles** (Super admin, Head office admin, Cluster manager, Property manager, Front desk, Housekeeping, and others) give *Full*, *View only* or *No access* to each module. The Super admin can change these under **Super admin → Roles & limits**, or give one person their own rights in **Users & rights**.
 * **Masters** also have an owner level. For example, room categories are edited only by head office and above; a guest house can update its own phone number and photos; only head office adds a new guest house.
 * The same rules apply in the dashboard, the API and Django admin. The code is in `backend/apps/core/scoping.py`.
 
@@ -407,7 +410,7 @@ Closing freezes the figures and makes a **day-end report** (PDF) to print and si
 * Days without guests or money, such as a winter closure, are passed over.
 * A guest house that has never run a night audit simply follows the calendar.
 
-The Super admin can change 9 pm and 6 am in Django admin under *General settings* (`night_audit_from`, `night_audit_cutoff`).
+The Super admin can change 9 pm and 6 am under **Super admin → Settings**.
 
 **All guest houses.** Cluster managers and head office see who is up to date and who is late, with the figures of the last closed day. Accounts can look at everything but not close a day.
 
@@ -543,7 +546,7 @@ Every booking, from the desk, a department or a booking site, adds to the guest'
 
 * **Who sees what:** you see the guests who booked at your guest houses, and their stays there only. The profile itself (note, VIP, block list) is one for the whole state.
 * **Spend** is what the guest paid for: the folio with food and extras, or the booked price when there is no folio. Stays billed to a department are counted as stays but not as spend.
-* **VIP** is marked by the property manager or above. A guest who spent Rs 40,000 or more is also a **VIP**, without being marked. It counts the spend at the guest houses you can see; change the amount in Django admin under *General settings*, `guest_vip_spend` (0 = off).
+* **VIP** is marked by the property manager or above. A guest who spent Rs 40,000 or more is also a **VIP**, without being marked. It counts the spend at the guest houses you can see; the Super admin changes the amount under **Super admin → Settings** (0 = off).
 * **Note for staff** (for example *prefers the ground floor*) shows at the next booking and at check-in.
 * **Aadhaar numbers** show only the last 4 digits on this screen.
 
@@ -589,7 +592,7 @@ Every block, VIP mark, note and change of details is in the guest's **History** 
 
 * The guest needs no login. The page asks for 1 to 5 stars, room, cleanliness, staff and food if they like, and a comment. A link can be answered once, up to 60 days after check-out.
 * Ask **every** guest. Google does not allow asking only the happy ones, so after the survey the Google link is offered to all, whatever stars they gave.
-* Guests can open the link only when StayHub runs on a server with a web address. If that address is not the one staff use, the Super admin sets it in Django admin under *General settings*, `public_web_address`. The message itself is `feedback_message`.
+* Guests can open the link only when StayHub runs on a server with a web address. If that address is not the one staff use, the Super admin sets it under **Super admin → Settings**. The message is changed there too.
 
 ![The guest's survey](docs/screenshots/47-survey.png)
 
@@ -602,6 +605,40 @@ Every block, VIP mark, note and change of details is in the guest's **History** 
 * *Reports → All reports* has **Guest ratings by guest house** and **Guest feedback**, as Excel or PDF.
 
 **Not built:** sending by itself after check-out (needs a WhatsApp Business or SMS provider), and reading or answering Google reviews from StayHub (needs Google's approval and verified profiles).
+
+## Super admin
+
+![Super admin](docs/screenshots/51-super-admin.png)
+
+Only the Super admin sees this screen. Everything on it works at once, for everyone.
+
+* **Overview:** what is still to set up (no cluster manager, no GSTIN, demo logins still on), users by role, and the latest changes.
+* **Clusters:** add a cluster, choose its guest houses and its manager. A cluster can be removed once no guest house is left in it.
+* **Guest houses:** every guest house with its cluster and manager. *Close* stops new bookings; bookings already made stay.
+* **Roles & limits:** which pages each role can open, and the most it may give as a discount, a refund or a price change before it needs approval. *Users & rights* and *Super admin* can never be given in full to another role.
+* **Tax & bills:** GST rates, and the name, GSTIN and address printed on bills and letters. A new rate counts for new charges; bills already made do not change.
+* **Settings:** sign-in rules, night audit times, the VIP amount, and the feedback message.
+* **Connections:** payment gateways and SMS, WhatsApp and email providers. Only the *name* of a key is kept here. The key itself goes into the `.env` file on the server.
+
+![Roles and limits](docs/screenshots/52-roles-limits.png)
+
+**Activity log.** Every change to users, rights, prices, settings, masters and guest houses is kept with the person, the time, the old value and the new one, and can be taken as Excel. Nobody can change or delete a line, and passwords are never written in it. It starts on the day this version is installed. Bookings, bills, guests and room status keep a history of their own on their pages.
+
+![Activity log](docs/screenshots/53-activity-log.png)
+
+**Sign-in rules** (all under *Settings*):
+
+| Rule | At the start |
+|---|---|
+| A password given by the Super admin must be changed at the first sign-in | Always |
+| Shortest password | 8 characters |
+| New password after | 90 days (0 = never) |
+| Login locked after wrong passwords | 5 tries, for 15 minutes |
+| Signed out when not used | 30 minutes (the kitchen screen stays on) |
+
+**Own rights for one person.** In *Users & rights*, open a user and tick *Own rights for this person*: more or less than the role, page by page, with a last day and a reason. For example while covering for someone on leave.
+
+**Not built:** signing in as another user, a one-time code by SMS, and real connections to payment, SMS or WhatsApp providers (each needs an account with the provider).
 
 ## Govt room quota
 
@@ -620,7 +657,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 
 ## Next phases
 
-1. **Super admin screen**, and an SMS, WhatsApp or email on booking and for feedback.
+1. **An SMS, WhatsApp or email** on booking and for feedback (needs an account with a provider).
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
 3. **Connect a real channel manager** (rates and the OTA screens are done, in test mode).
 4. **State accounts system**: change the file to the department's own layout once it is known (`backend/apps/reports/state.py`).
@@ -636,6 +673,8 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
 | "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
+| "Too many wrong passwords" | The login opens again after 15 minutes. The Super admin can open it at once in **Users & rights** with *Unlock now*. If it is the Super admin's own login, run `python manage.py create_superadmin` with the same username. |
+| "Choose your own password" at sign-in | The password was set by the Super admin, or is older than 90 days. Choose a new one. The days are set under **Super admin → Settings**. |
 | Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3` and `backend\private_files`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping`, `python manage.py seed_restaurant`, `python manage.py seed_night_audit`, `python manage.py seed_channels`, `python manage.py seed_corporate`, `python manage.py seed_guests` and `python manage.py seed_feedback`. |
 | Dashboard shows 0% occupancy | No bookings yet. On a demo computer run `python manage.py seed_bookings` (start-backend.bat does this once by itself). Never on the live server. |
 | Port 8000 or 3000 already in use | Close the other program, or restart the computer. |

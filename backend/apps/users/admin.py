@@ -41,6 +41,11 @@ class UserAdmin(DjangoUserAdmin):
                                                  "email", "mobile", "role", "org_unit", "is_staff")}),
     )
 
+    def save_model(self, request, obj, form, change):
+        if not change:  # a first password given by the Super admin
+            obj.must_change_password = True
+        super().save_model(request, obj, form, change)
+
     def _sa(self, request):
         return is_super(request.user)
 

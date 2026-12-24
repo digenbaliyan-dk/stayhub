@@ -6,6 +6,8 @@
  * After login the access and refresh tokens are kept in the browser's
  * localStorage. When the access token expires, it is refreshed once.
  */
+import { inUse } from "./idle";
+
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
 const ACCESS = "stayhub.access";
@@ -136,6 +138,7 @@ export async function login(username: string, password: string) {
     false,
   );
   tokens.set(data.access, data.refresh);
+  inUse();
 }
 
 export type Page<T> = { count: number; next: string | null; previous: string | null; results: T[] };
@@ -153,4 +156,9 @@ export type Me = {
   govt_rate_eligible: boolean;
   approval_rights: string[];
   menu: MenuItem[];
+  /** "first": the password was given by the Super admin; "old": it is too old. Then nothing else works. */
+  password_due: "" | "first" | "old";
+  min_length: number;
+  /** Minutes without use before the page signs out; 0 = never. */
+  idle_minutes: number;
 };

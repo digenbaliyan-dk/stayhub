@@ -11,6 +11,7 @@ from django.db import models
 
 from apps.core.models import ActiveModel, Level, MasterModel
 from apps.org.models import FinancialYear, Property
+from apps.system.models import check_key_name
 
 
 class SacCode(MasterModel):
@@ -113,6 +114,9 @@ class PaymentGateway(MasterModel):
     settlement_account = models.ForeignKey(BankAccount, null=True, blank=True, on_delete=models.PROTECT)
 
     MODULE = "SUPERADMIN"
+
+    def clean(self):
+        check_key_name(self.key_reference)
 
 
 class LedgerMapping(ActiveModel):

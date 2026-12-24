@@ -199,6 +199,9 @@ class SuperAdminUserSetupTest(SeededTestCase):
         self.assertEqual(list(u.approval_rights.values_list("code", flat=True)), ["REFUND"])
         self.assertFalse(u.is_superuser)
         c = self.client_for_pw("pm.almora", "Strong#Pass2026")
+        self.assertEqual(c.get("/api/properties/").status_code, 403)  # the first password must be changed
+        c.post("/api/auth/change-password/", {"old": "Strong#Pass2026", "new": "Own#Pass2026x"}, format="json")
+        c = self.client_for_pw("pm.almora", "Own#Pass2026x")
         self.assertEqual(c.get("/api/properties/").data["count"], 1)
 
     def client_for_pw(self, username, password):
