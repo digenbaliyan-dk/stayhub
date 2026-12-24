@@ -25,7 +25,7 @@ from apps.org.models import Property
 from apps.tariffs.models import RateChange
 from apps.rooms.models import PropertyRoomCategory
 
-from .scoping import scope_queryset
+from .scoping import can_view, scope_queryset
 
 
 @extend_schema(responses=OpenApiTypes.OBJECT)
@@ -112,6 +112,12 @@ def dashboard_summary(request):
             out_of_order += t.room.beds if t.room.category.sold_per_bed else 1
     dirty = Room.objects.filter(property_id__in=prop_ids, is_active=True, status__code="VD").count()
 
+    from apps.feedback.services import NEEDS_REPLY, counted
+
+    unanswered = 0
+    if can_view(request.user, "FEEDBACK"):
+        unanswered = counted().filter(NEEDS_REPLY, property_id__in=prop_ids, date__gte=today - timedelta(days=29)).count()
+
     return Response(
         {
             "sample": False,
@@ -130,6 +136,7 @@ def dashboard_summary(request):
                 "adr": round(tonight["revenue"] / sold_tonight) if sold_tonight else 0,
                 "revpar": round(tonight["revenue"] / total_rooms) if total_rooms else 0,
                 "pending_approvals": pending,
+                "low_reviews_waiting": unanswered,  # last 30 days, as the Feedback screen opens
                 "arrivals_today": arrivals,
                 "departures_today": departures,
             },

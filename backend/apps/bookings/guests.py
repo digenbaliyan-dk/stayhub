@@ -1,5 +1,5 @@
 """
-Rules about guests: finding one again, and the block list.
+Rules about guests: finding one again, who is a VIP, and the block list.
 
 A block belongs to the mobile number, not to one spelling of the name: every profile with that number
 counts as blocked. A new booking for a blocked guest waits for head office (approval type BLOCKED);
@@ -8,16 +8,25 @@ bookings made before the block stay as they are.
 
 from __future__ import annotations
 
-from django.db.models import QuerySet
+from decimal import Decimal
+
+from django.db.models import (Count, DecimalField, DurationField, ExpressionWrapper, F, Max, OuterRef, Q, QuerySet,
+                              Subquery, Sum, Value)
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied
 
-from apps.core.scoping import FULL, is_super, module_access, user_level
+from apps.billing.models import FolioCharge
+from apps.core.scoping import FULL, is_super, module_access, scope_queryset, user_level
+from apps.system.models import GeneralSetting
 
 from . import services as S
 from .models import ApprovalRequest, Booking, Guest, GuestLog, mobile_key
 
 BLOCKED = "BLOCKED"
+ZERO = Decimal(0)
+MONEY = DecimalField(max_digits=14, decimal_places=2)
+STAYED = (Booking.Status.CHECKED_IN, Booking.Status.CHECKED_OUT)
 
 
 def same_number(mobile: str) -> QuerySet[Guest]:
@@ -28,6 +37,45 @@ def same_number(mobile: str) -> QuerySet[Guest]:
 
 def find(mobile: str, name: str) -> Guest | None:
     return same_number(mobile).filter(full_name__iexact=name.strip()).order_by("id").first()
+
+
+def vip_spend() -> Decimal:
+    """A guest who spent this much is a VIP (general setting guest_vip_spend, 0 = off)."""
+    value = GeneralSetting.objects.filter(key="guest_vip_spend", is_active=True).values_list("value", flat=True).first()
+    try:
+        return Decimal(int(value)) if value is not None else Decimal(40000)
+    except ValueError:
+        return Decimal(40000)
+
+
+def figures(user):
+    """One row per guest with a booking in the user's scope: stays, nights, spend, last stay."""
+    stayed = Q(status__in=STAYED)
+    own = stayed & (Q(account=None) | Q(pay_at_desk=True))
+    folio = (FolioCharge.objects.filter(booking=OuterRef("pk"), is_void=False).order_by().values("booking")
+             .annotate(t=Sum("total")).values("t"))
+    return (scope_queryset(Booking.objects.all(), user).order_by()
+            .annotate(length=ExpressionWrapper(F("check_out") - F("check_in"), output_field=DurationField()),
+                      cost=Coalesce(Subquery(folio, output_field=MONEY), F("total_amount"), output_field=MONEY))
+            .values("guest")
+            .annotate(stays=Count("id", filter=stayed), nights=Sum("length", filter=stayed),
+                      spend=Coalesce(Sum("cost", filter=own), Value(ZERO), output_field=MONEY),
+                      last=Max("check_in", filter=stayed),
+                      in_house=Count("id", filter=Q(status=Booking.Status.CHECKED_IN))))
+
+
+def vip_filter(limit: Decimal) -> Q:
+    q = Q(guest__is_vip=True)
+    return q | Q(spend__gte=limit) if limit else q
+
+
+def vips(ids, user) -> set[int]:
+    """Which of these guests are VIPs: marked by a manager, or by what they spent in the user's scope."""
+    marked = set(Guest.objects.filter(pk__in=ids, is_vip=True).values_list("pk", flat=True))
+    limit = vip_spend()
+    if not limit:
+        return marked
+    return marked | set(figures(user).filter(guest__in=ids, spend__gte=limit).values_list("guest", flat=True))
 
 
 def block_of(guest: Guest) -> Guest | None:

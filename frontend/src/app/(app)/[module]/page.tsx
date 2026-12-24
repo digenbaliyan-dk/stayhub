@@ -12,7 +12,6 @@ import { useAuth } from "@/lib/auth";
 // What each screen will do, from the build plan. Shown until the screen is built.
 const PLANNED: Record<string, string[]> = {
   "/guests": ["Guest profiles, stay history, block list"],
-  "/feedback": ["WhatsApp survey after checkout, review scores by property"],
   "/super-admin": ["Organisation profile, integrations, payment gateways (central or per guest house)", "Activity log"],
 };
 

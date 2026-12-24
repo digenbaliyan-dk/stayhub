@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Avg, Count, Q, Sum
 from django.utils import timezone
 
 from apps.billing import services as B
 from apps.billing.models import Invoice
 from apps.bookings.models import Booking, Payment
 from apps.channels.models import BookingSource
+from apps.feedback import services as FB
+from apps.feedback.models import FeedbackRequest, Review
 from apps.finance.models import ChargeHead
 from apps.nightaudit.models import DayClose
 from apps.restaurant.models import RestaurantPayment
@@ -255,6 +257,49 @@ def rate_card_table(s: Scope) -> Table:
                  "The rates in force now, before GST and before any price change for chosen nights.")
 
 
+def _reviews(s: Scope):
+    return FB.counted().filter(property__in=s.ids, date__range=(s.start, s.end))
+
+
+def ratings_table(s: Scope) -> Table:
+    qs = _reviews(s)
+    found = {r["property"]: r for r in qs.order_by().values("property").annotate(
+        n=Count("id"), avg=Avg("rating"), happy=Count("id", filter=Q(rating__gte=Review.HAPPY)),
+        low=Count("id", filter=Q(rating__lte=Review.LOW)), waiting=Count("id", filter=FB.NEEDS_REPLY),
+        **{f"avg_{a}": Avg(a) for a in Review.AREAS})}
+    asked = dict(FeedbackRequest.objects.filter(booking__property__in=s.ids, asked_at__date__range=(s.start, s.end))
+                 .order_by().values("booking__property").annotate(n=Count("id")).values_list("booking__property", "n"))
+    rows = []
+    for p in s.props:
+        r = found.get(p.id)
+        if r is None and p.id not in asked:
+            continue
+        r = r or {}
+        n = r.get("n", 0)
+        rows.append([p.name, str(p.cluster), n, FB.one(r.get("avg")), percent(r.get("happy", 0), n), r.get("low", 0),
+                     r.get("waiting", 0), *[FB.one(r.get(f"avg_{a}")) for a in Review.AREAS], asked.get(p.id, 0)])
+    t = Table("Guest ratings by guest house",
+              [Col("Guest house"), Col("Cluster"), count("Reviews"), Col("Average", "rating"),
+               Col("Happy guests %", "percent"), count("1-2 stars"), count("Waiting for reply"),
+               *[Col(n, "rating") for n in Review.AREAS.values()], count("Guests asked")], rows,
+              "Stars from 1 to 5, all sources. Happy guests gave 4 or 5 stars. Guest houses with no review and no "
+              "guest asked are left out.")
+    if t.totals:
+        f = FB.figures(qs)
+        t.totals[3], t.totals[4] = f["average"], percent(f["happy"], f["reviews"])
+        t.totals[7:11] = [a["average"] for a in f["areas"]]
+    return t
+
+
+def feedback_table(s: Scope) -> Table:
+    rows = [[r.date, r.property.short_name, r.guest_name, r.get_source_display(), r.rating, r.comment, r.reply,
+             r.replied_by.get_full_name() if r.replied_by_id else ""]
+            for r in _reviews(s).select_related("property", "replied_by")]
+    return Table("Guest feedback", [Col("Date", "date"), Col("Guest house"), Col("Guest"), Col("Source"),
+                                    count("Stars", False), Col("What the guest wrote"), Col("Reply"),
+                                    Col("Replied by")], rows)
+
+
 # key: (name, what it shows, function)
 REPORTS = {
     "guest-houses": ("Occupancy and revenue by guest house", "Room nights, occupancy, ADR, RevPAR and revenue of each "
@@ -273,5 +318,8 @@ REPORTS = {
                   documents_table),
     "dues": ("Department dues", "Unpaid department and company bills with their age", dues_table),
     "cash": ("Night audit and cash count", "Cash expected, counted and sent to the bank, day by day", cash_table),
+    "ratings": ("Guest ratings by guest house", "Average stars, happy guests and low ratings waiting for a reply",
+                ratings_table),
+    "feedback": ("Guest feedback", "Every review with its reply", feedback_table),
     "rate-card": ("Rate card", "Every room type with its rates", rate_card_table),
 }

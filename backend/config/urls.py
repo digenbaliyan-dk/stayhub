@@ -10,6 +10,7 @@ StayHub web addresses.
     /api/properties/        guest houses: list, detail, add a guest house, add rooms
     /api/users/             user management (Super admin only)
     /api/bookings/          bookings: availability, quote, create, modify, cancel, check-in, check-out
+    /api/form-c/            particulars of foreign guests for the FRRO (optional)
     /api/bookings/calendar/ room calendar: rooms by night for one guest house
     /api/govt-quotas/       rooms kept for govt bookings (Super admin sets them)
     /api/approvals/         govt rate, discount and refund requests waiting for a decision
@@ -30,6 +31,8 @@ StayHub web addresses.
     /api/accounting/...     files for Tally, the state accounts system and the GST return
     /api/corporate/...      department and company accounts, letters asking for rooms (see apps/corporate/api.py)
     /api/guests/...         guest list, stay history, VIP, notes, block list (see apps/guests/api.py)
+    /api/feedback/...       reviews, replies, survey links to send (see apps/feedback/api.py)
+    /api/survey/<token>/    the survey a guest opens after the stay (no login)
     /api/docs/              interactive API documentation (Swagger)
 """
 
@@ -48,9 +51,11 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from apps.billing.api import (FolioViewSet, GatewayOrderViewSet, InvoiceViewSet, PaymentViewSet, cash_report,
                               credit_outstanding, credit_settle)
 from apps.bookings.api import ApprovalViewSet, BookingViewSet, GovtQuotaViewSet
+from apps.bookings.formc import FormCViewSet
 from apps.channels.api import ChannelsViewSet
 from apps.core.api import register_app_masters
 from apps.corporate.api import AccountViewSet, RequisitionViewSet
+from apps.feedback.api import FeedbackViewSet, survey
 from apps.guests.api import GuestViewSet
 from apps.housekeeping.api import HKRoomViewSet, LinenViewSet, LostFoundViewSet, TaskViewSet, TicketViewSet
 from apps.core.dashboard import dashboard_summary
@@ -94,8 +99,10 @@ router.register("rates", RatesViewSet, basename="rates")
 router.register("channels", ChannelsViewSet, basename="channels")
 router.register("reports", ReportsViewSet, basename="reports")
 router.register("accounting", AccountingViewSet, basename="accounting")
+router.register("form-c", FormCViewSet, basename="form-c")
 router.register("corporate/accounts", AccountViewSet, basename="corporate-accounts")
 router.register("corporate/requisitions", RequisitionViewSet, basename="corporate-requisitions")
+router.register("feedback", FeedbackViewSet, basename="feedback")
 
 CATALOGUE = []
 for label in ["geography", "org", "users", "rooms", "guests", "tariffs", "finance", "sales_channels",
@@ -133,6 +140,7 @@ urlpatterns = [
     path("api/credit/", credit_outstanding),
     path("api/credit/settle/", credit_settle),
     path("api/cash-report/", cash_report),
+    path("api/survey/<str:token>/", survey),
     path("api/", include(router.urls)),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="docs"),

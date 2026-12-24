@@ -1,5 +1,7 @@
 /** Shapes returned by /api/bookings/ and /api/approvals/, and small display helpers. */
 
+import type { FormCSummary } from "./guests";
+
 export type Status = "PENDING" | "CONFIRMED" | "CHECKED_IN" | "CHECKED_OUT" | "CANCELLED" | "REJECTED" | "NO_SHOW";
 
 export type BookingRow = {
@@ -68,6 +70,7 @@ export type Line = {
 };
 
 export type BookingDetail = BookingRow & {
+  form_c: FormCSummary;
   guest: { id: number; full_name: string; mobile: string; email: string; id_proof_type: number | null; id_proof_type_name: string; id_proof_no: string; address: string; city: string; designation: string; is_vip: boolean; staff_note: string; blocked: string };
   members: Member[];
   has_letter: boolean;

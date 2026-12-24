@@ -5,7 +5,7 @@ import { inr2 } from "./utils";
 
 type Money = number | string;
 export type Cell = string | number | null;
-export type Kind = "text" | "date" | "int" | "money" | "percent";
+export type Kind = "text" | "date" | "int" | "money" | "percent" | "rating";
 
 export type TableData = {
   title: string;
@@ -104,12 +104,13 @@ export function presets(now = new Date()): { key: string; label: string; from: s
   ];
 }
 
-export const isNumber = (k: Kind) => k === "money" || k === "int" || k === "percent";
+export const isNumber = (k: Kind) => k === "money" || k === "int" || k === "percent" || k === "rating";
 
 export function show(v: Cell, kind: Kind): string {
   if (v === null || v === "") return "";
   if (kind === "money") return inr2(v);
   if (kind === "percent") return `${v}%`;
+  if (kind === "rating") return Number(v).toFixed(1);
   if (kind === "int") return Number(v).toLocaleString("en-IN");
   if (kind === "date") return new Date(`${v}T00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "2-digit" });
   return String(v);

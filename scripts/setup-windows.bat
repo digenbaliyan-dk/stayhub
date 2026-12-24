@@ -28,6 +28,7 @@ python manage.py seed_night_audit --if-empty || (pause & exit /b 1)
 python manage.py seed_channels --if-empty || (pause & exit /b 1)
 python manage.py seed_corporate --if-empty || (pause & exit /b 1)
 python manage.py seed_guests --if-empty || (pause & exit /b 1)
+python manage.py seed_feedback --if-empty || (pause & exit /b 1)
 cd ..
 
 echo.

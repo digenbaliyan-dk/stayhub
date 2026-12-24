@@ -63,6 +63,7 @@ INSTALLED_APPS = [
     "apps.nightaudit",
     "apps.reports",
     "apps.corporate",
+    "apps.feedback",
 ]
 
 MIDDLEWARE = [
@@ -130,6 +131,13 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
+# Photos of ID proofs: outside MEDIA_ROOT, so that no web address leads to them. Include this folder in backups.
+PRIVATE_ROOT = Path(os.environ.get("PRIVATE_ROOT") or BASE_DIR / "private_files")
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    "private": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": PRIVATE_ROOT}},
+}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

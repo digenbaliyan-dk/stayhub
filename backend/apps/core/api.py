@@ -197,7 +197,8 @@ def form_fields(model, user) -> list[dict]:
             rows = scope_queryset(f.related_model.objects.complex_filter(f.get_limit_choices_to()), user)
             if any(x.name == "is_active" for x in f.related_model._meta.concrete_fields):
                 rows = rows.filter(is_active=True)
-            row["options"] = [{"id": x.pk, "label": str(x)} for x in rows[:MAX_OPTIONS]]
+            # select_related(): the names often include the guest house, which is another table.
+            row["options"] = [{"id": x.pk, "label": str(x)} for x in rows.select_related()[:MAX_OPTIONS]]
         if "options" in row:
             _mark_used(model, f, row["options"])
         out.append(row)

@@ -3,17 +3,28 @@ Checks for guests: the list and its figures, who sees whom, notes, VIP, the bloc
 Run with:  python manage.py test apps.guests
 """
 
+import os
+import shutil
+import tempfile
 from datetime import timedelta
 from decimal import Decimal
+from io import BytesIO
+from unittest import mock
 
+from django.core.files.storage import FileSystemStorage
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.utils import timezone
+from PIL import Image
+from rest_framework.test import APIClient
 
 from apps.billing.tests import BillingTestCase
-from apps.bookings.models import ApprovalRequest, Booking, Guest, GuestLog, mobile_key
+from apps.bookings.models import ApprovalRequest, Booking, Guest, GuestIdPhoto, GuestLog, mobile_key
+from apps.geography.models import Nationality
 from apps.guests.models import Account, AccountType, GuestBlockReason
 from apps.org.models import Property
 from apps.system.models import GeneralSetting
-from apps.users.models import Role
+from apps.users.models import Role, RolePermission
 
 URL = "/api/guests/"
 ASHA, RAVI = {"full_name": "Asha Rawat", "mobile": "9876500001"}, {"full_name": "Ravi Pant", "mobile": "9876500002"}
@@ -239,3 +250,162 @@ class SmallTest(GuestTestCase):
         n = GuestLog.objects.count()
         call_command("seed_guests", "--if-empty", verbosity=0)
         self.assertEqual(GuestLog.objects.count(), n)
+
+
+def picture(size=(2400, 1200), kind="PNG", name="id.png"):
+    out = BytesIO()
+    exif = Image.Exif()
+    exif[0x010F] = "SecretPhone"
+    Image.new("RGB", size, "white").save(out, kind, exif=exif)
+    return SimpleUploadedFile(name, out.getvalue())
+
+
+class IdPhotoTest(GuestTestCase):
+    def setUp(self):
+        super().setUp()
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        used = mock.patch.object(GuestIdPhoto._meta.get_field("image"), "storage", FileSystemStorage(self.folder))
+        used.start()
+        self.addCleanup(used.stop)
+        self.g = self.stay().guest
+        self.url = f"{URL}{self.g.id}/photos/"
+
+    def files(self):
+        return [f for _, _, fs in os.walk(self.folder) for f in fs]
+
+    def add(self, client=None, code=201, f=None):
+        r = (client or self.fd).post(self.url, {"file": f or picture()}, format="multipart")
+        self.assertEqual(r.status_code, code, r.content)
+        return r.data
+
+    def test_add_see_and_remove(self):
+        d = self.add(f=picture(kind="JPEG"))
+        self.assertEqual(len(d["photos"]), 1)
+        one = f"{self.url}{d['photos'][0]['id']}/"
+        r = self.fd.get(one)
+        self.assertEqual((r.status_code, r["Content-Type"]), (200, "image/jpeg"))
+        data = b"".join(r.streaming_content)
+        img = Image.open(BytesIO(data))
+        self.assertEqual((img.format, img.size), ("JPEG", (1800, 900)))
+        self.assertNotIn(b"SecretPhone", data)
+        self.assertEqual(len(self.files()), 1)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self.fd.delete(one).data["photos"], [])
+        self.assertEqual(self.files(), [])
+        self.assertEqual([x["text"] for x in self.fd.get(f"{URL}{self.g.id}/").data["log"]], ["removed", "added"])
+
+    def test_only_pictures_and_not_too_many(self):
+        self.add(code=400, f=SimpleUploadedFile("id.jpg", b"<script>alert(1)</script>"))
+        r = self.fd.post(self.url, {}, format="multipart")
+        self.assertEqual(r.status_code, 400)
+        self.add(code=400, f=picture((10, 10), "GIF"))
+        for _ in range(4):
+            self.add(f=picture((10, 10)))
+        self.add(code=400)
+        self.assertEqual(len(self.files()), 4)
+
+    def test_only_those_who_edit_the_guest_see_the_photo(self):
+        pid = self.add()["photos"][0]["id"]
+        one = f"{self.url}{pid}/"
+        self.assertEqual(self.client_for("clm.almora").get(one).status_code, 404)  # guest never stayed there
+        self.assertEqual(self.client_for("hk.sukhatal").get(one).status_code, 403)
+        self.assertEqual(APIClient().get(one).status_code, 401)
+        look = self.client_for("fd.sukhatal")
+        RolePermission.objects.filter(role__code="FD", module__code="GUESTS").update(access="VIEW")
+        self.assertEqual(look.get(one).status_code, 403)
+        self.assertEqual(look.get(f"{URL}{self.g.id}/").data["photos"], [])
+
+
+class FormCTest(GuestTestCase):
+    def setUp(self):
+        super().setUp()
+        self.b = self.book(start=self.today)
+        self.g = Guest.objects.get(bookings=self.b["id"])
+
+    def form(self, code=201, client=None, **kw):
+        r = (client or self.fd).post("/api/form-c/", {"booking": self.b["id"], "full_name": "Anna Berg", **kw}, format="json")
+        self.assertEqual(r.status_code, code, r.content)
+        return r.data
+
+    def check_in(self):
+        r = self.fd.post(f"/api/bookings/{self.b['id']}/check_in/", {"id_proof_no": "P123"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.data
+
+    def test_a_foreign_guest_checks_in_and_out_without_form_or_photo(self):
+        self.g.nationality = Nationality.objects.get(code="OTHER")
+        self.g.save()
+        d = self.check_in()
+        self.assertEqual((d["form_c"]["foreign"], d["form_c"]["forms"]), (True, []))
+        self.assertIsNotNone(d["form_c"]["due"])
+        r = self.fd.post(f"/api/bookings/{self.b['id']}/check_out/",
+                         {"payment": {"amount": str(self.b["total_amount"]), "mode": self.mode["CASH"]}}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_only_a_name_is_needed_and_dates_must_make_sense(self):
+        f = self.form()
+        self.form(400, full_name="")
+        self.form(400, passport_issued="2024-01-01", passport_expires="2020-01-01")
+        self.form(400, date_of_birth=str(self.today + timedelta(days=1)))
+        r = self.fd.patch(f"/api/form-c/{f['id']}/", {"passport_no": "C01X", "booking": 999999}, format="json")
+        self.assertEqual((r.status_code, r.data["passport_no"], r.data["booking"]), (200, "C01X", self.b["id"]))
+        r = self.fd.get(f"/api/form-c/{f['id']}/pdf/")
+        self.assertTrue(r.content.startswith(b"%PDF"))
+        self.assertEqual(self.fd.delete(f"/api/form-c/{f['id']}/").status_code, 200)
+        self.assertEqual(self.fd.get("/api/form-c/", {"booking": self.b["id"]}).data, [])
+
+    def test_sent_forms_are_locked_and_the_departure_follows(self):
+        f = self.form(passport_no="C01X")
+        one = f"/api/form-c/{f['id']}/"
+        self.assertEqual(self.fd.post(f"{one}sent/", {"what": "arrival"}, format="json").status_code, 400)  # not here yet
+        self.check_in()
+        Booking.objects.filter(pk=self.b["id"]).update(checked_in_at=timezone.now() - timedelta(hours=25))
+        self.assertTrue(self.fd.get("/api/form-c/", {"booking": self.b["id"]}).data[0]["late"])
+        r = self.fd.post(f"{one}sent/", {"what": "arrival", "frro_ref": "UK-77"}, format="json")
+        self.assertEqual((r.data["frro_ref"], r.data["due"], r.data["late"]), ("UK-77", None, False))
+        self.assertEqual(self.fd.patch(one, {"passport_no": "X"}, format="json").status_code, 400)
+        self.assertEqual(self.fd.delete(one).status_code, 400)
+        self.assertEqual(self.fd.post(f"{one}sent/", {"what": "departure"}, format="json").status_code, 400)
+        Booking.objects.filter(pk=self.b["id"]).update(status="CHECKED_OUT", checked_out_at=timezone.now())
+        self.assertIsNotNone(self.fd.get("/api/form-c/", {"booking": self.b["id"]}).data[0]["due"])
+        r = self.fd.post(f"{one}sent/", {"what": "departure"}, format="json")
+        self.assertIsNotNone(r.data["departure_sent_at"])
+        self.assertIsNone(r.data["due"])
+        self.fd.post(f"{one}sent/", {"what": "undo"}, format="json")
+        self.assertEqual(self.fd.patch(one, {"passport_no": "X"}, format="json").status_code, 200)
+
+    def test_the_next_form_starts_with_what_is_known(self):
+        blank = lambda: self.fd.get("/api/form-c/blank/", {"booking": self.b["id"]}).data  # noqa: E731
+        self.assertEqual(blank()["full_name"], self.g.full_name)
+        self.form(full_name=self.g.full_name, passport_no="C01X", next_destination="Agra")
+        self.assertEqual(blank(), {})  # one for the lead guest is there; the next is for someone else
+        old = self.b
+        self.b = self.book(start=self.start)
+        self.assertEqual(Guest.objects.get(bookings=self.b["id"]), Guest.objects.get(bookings=old["id"]))
+        self.assertEqual(blank()["passport_no"], "C01X")
+        self.assertNotIn("next_destination", blank())
+
+    def test_seen_only_in_scope_and_by_those_who_edit_guests(self):
+        f = self.form()
+        far = self.client_for("clm.almora")
+        self.assertEqual(far.get(f"/api/form-c/{f['id']}/pdf/").status_code, 404)
+        self.form(404, client=far)
+        self.assertEqual(self.client_for("hk.sukhatal").get("/api/form-c/", {"booking": self.b["id"]}).status_code, 403)
+        RolePermission.objects.filter(role__code="FD", module__code="GUESTS").update(access="VIEW")
+        fd = self.client_for("fd.sukhatal")
+        self.assertEqual(fd.get("/api/form-c/", {"booking": self.b["id"]}).status_code, 403)
+        self.assertIsNone(fd.get(f"/api/bookings/{self.b['id']}/").data["form_c"])
+
+
+class VipBySpendTest(GuestTestCase):
+    def test_guest_who_spent_enough_is_vip_at_the_desk(self):
+        self.stay(amount=39999)
+        body = {"mobile": ASHA["mobile"]}
+        look = lambda: self.fd.get("/api/bookings/guest_lookup/", body).data["guests"][0]["is_vip"]  # noqa: E731
+        self.assertFalse(look())
+        b = self.stay(amount=1)
+        self.assertTrue(look())
+        self.assertTrue(self.fd.get(f"/api/bookings/{b.id}/").data["guest"]["is_vip"])
+        d = self.fd.get(f"{URL}{b.guest_id}/").data
+        self.assertEqual((d["is_vip"], d["vip_by_spend"]), (False, True))

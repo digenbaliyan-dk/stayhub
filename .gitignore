@@ -6,6 +6,7 @@ venv/
 backend/db.sqlite3
 backend/staticfiles/
 backend/media/
+backend/private_files/
 # Secrets: copy .env.example to .env and fill it in; never commit .env
 .env
 # Node / Next.js (frontend/.gitignore has more)
