@@ -38,8 +38,8 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Reports & MIS** | A management overview (occupancy, ADR, RevPAR, revenue, commission, compared with the period before) and 13 reports, for any dates, cluster or guest house, as Excel or PDF. |
 | **Accounting files** | Double-entry files for Tally (XML) and the state accounts system (Excel, CSV), ledger names and head codes, a warning before the same days go out twice, and GSTR-1 working sheets. |
 | **Corporate & govt** | Letters asking for rooms from departments and companies, allotment and regret letters (PDF), group bookings with every name, accounts with contacts, credit limit and agreed discount, and a statement of account (PDF, Excel). |
-| **Guests** | Everyone who booked, from every source, with stays, nights and spend; notes for staff, VIPs, a block list whose bookings wait for head office, and a returning-guest hint on a new booking. |
-| **Tests** | 176 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Guests** | Everyone who booked, from every source, with stays, nights and spend; notes for staff, VIPs, a block list whose bookings wait for head office, a returning-guest hint on a new booking, and an optional ID photo and Form C for foreign guests. |
+| **Tests** | 185 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -80,7 +80,7 @@ To stop StayHub, close the two black windows.
 
 ### Updating from an earlier ZIP
 
-Unzip the new ZIP over the old folder (keep `backend\db.sqlite3` and `backend\.venv`), then start StayHub as usual. `start-backend.bat` installs any new Python package and updates the database by itself. Then run `npm install` once in the `frontend` folder (or run `setup-windows.bat` again, which does both).
+Unzip the new ZIP over the old folder (keep `backend\db.sqlite3`, `backend\private_files` and `backend\.venv`), then start StayHub as usual. `start-backend.bat` installs any new Python package and updates the database by itself. Then run `npm install` once in the `frontend` folder (or run `setup-windows.bat` again, which does both).
 
 ### Demo accounts
 
@@ -125,6 +125,7 @@ These are for trying the system. Before real use, the Super admin changes their 
 * As `protocol`, open **Corporate & govt**: two letters are waiting. Click **Allot rooms** on one, confirm, and open the **Allotment letter**. Click **Refuse** on the other and open its **Regret letter** under *Answered*.
 * As `ho.admin`, open **Approvals**: a booking for *Infotech Solutions* waits because it goes above the company's credit limit. Then open **Corporate & govt → Accounts → Infotech Solutions** to see what it owes and its statement.
 * As `fd.sukhatal`, open **Guests** and choose *Blocked*. Copy the mobile number, start a **New booking** and type it: StayHub shows who it is and that the booking will wait. As `ho.admin`, the demo booking for that guest is under **Approvals**.
+* As `fd.sukhatal`, open the **Bookings** list of guests in house and look for one with a **Form C** card marked *Not sent* (new demo databases only): print it, change it, mark it as sent.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -528,7 +529,7 @@ Every booking, from the desk, a department or a booking site, adds to the guest'
 
 * **Who sees what:** you see the guests who booked at your guest houses, and their stays there only. The profile itself (note, VIP, block list) is one for the whole state.
 * **Spend** is what the guest paid for: the folio with food and extras, or the booked price when there is no folio. Stays billed to a department are counted as stays but not as spend.
-* **VIP** is marked by the property manager or above. Guests who spent Rs 40,000 or more are listed with the VIPs as *High spender*; change the amount in Django admin under *General settings*, `guest_vip_spend` (0 = off).
+* **VIP** is marked by the property manager or above. A guest who spent Rs 40,000 or more is also a **VIP**, without being marked. It counts the spend at the guest houses you can see; change the amount in Django admin under *General settings*, `guest_vip_spend` (0 = off).
 * **Note for staff** (for example *prefers the ground floor*) shows at the next booking and at check-in.
 * **Aadhaar numbers** show only the last 4 digits on this screen.
 
@@ -546,7 +547,25 @@ Every block, VIP mark, note and change of details is in the guest's **History** 
 
 ![Returning guest on a new booking](docs/screenshots/43-returning-guest.png)
 
-**Not built:** Form C for foreign guests, uploading a photo of the ID, joining two profiles of the same person, and recognising a blocked guest who gives another mobile number.
+**ID photo (optional).** Add a photo of the guest's ID at check-in or on the guest's page: JPG, PNG or WEBP, up to 10 MB, at most 4 per guest. A missing or bad photo never stops a check-in.
+
+![ID photo on the guest page](docs/screenshots/45-id-photo.png)
+
+* Only users who may change guest details see the photos. They have no public web address, and who added or removed one is in the guest's *History*.
+* For Aadhaar, use a copy with the first 8 digits hidden.
+* The photos are in `backend/private_files`. **Back up this folder together with the database.** `PRIVATE_ROOT` in the environment moves it elsewhere.
+
+**Form C (optional).** On a booking, **Fill Form C** takes the particulars of a foreign guest: passport, visa or OCI card, and journey. Only the name is needed to save, and nothing in StayHub waits for the form.
+
+![Form C on a booking](docs/screenshots/44-form-c.png)
+
+* Add one form for each foreign guest. On the next stay the passport and visa details are filled in from last time.
+* **Print** makes a PDF for the guest to sign. The dates and times of arrival and departure come from the booking.
+* StayHub **does not send** the form. Enter it at [indianfrro.gov.in](https://indianfrro.gov.in), then click **Mark as sent** and note the reference. The form is then locked. After check-out, do the same for the departure.
+
+> **Optional in StayHub, not in law.** The [Immigration and Foreigners Rules, 2025](https://www.mha.gov.in/files/acts_rules_documets/Immigration_and_Foreigners_Rules_2025_16092025.pdf) (rule 17; the form is now called Form III) ask the guest house to report every foreign guest, OCI card holders included, within 24 hours of arrival and again of departure, and to keep the record for a year. StayHub shows the time limit but does not enforce it.
+
+**Not built:** sending Form C to the FRRO website by itself, a list of all foreign guests without a form, joining two profiles of the same person, and recognising a blocked guest who gives another mobile number.
 
 ## Govt room quota
 
@@ -581,7 +600,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
 | "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
-| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping`, `python manage.py seed_restaurant`, `python manage.py seed_night_audit`, `python manage.py seed_channels`, `python manage.py seed_corporate` and `python manage.py seed_guests`. |
+| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3` and `backend\private_files`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping`, `python manage.py seed_restaurant`, `python manage.py seed_night_audit`, `python manage.py seed_channels`, `python manage.py seed_corporate` and `python manage.py seed_guests`. |
 | Dashboard shows 0% occupancy | No bookings yet. On a demo computer run `python manage.py seed_bookings` (start-backend.bat does this once by itself). Never on the live server. |
 | Port 8000 or 3000 already in use | Close the other program, or restart the computer. |
 

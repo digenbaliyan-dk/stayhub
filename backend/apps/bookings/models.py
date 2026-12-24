@@ -18,11 +18,13 @@ made them govt-rate eligible, or a discount above their role's limit
 from __future__ import annotations
 
 import builtins
+import uuid
 
 from datetime import date
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.files.storage import storages
 from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
@@ -89,6 +91,8 @@ class GuestLog(models.Model):
         NOT_VIP = "NOT_VIP", "VIP mark removed"
         NOTE = "NOTE", "Note for staff changed"
         DETAILS = "DETAILS", "Details changed"
+        PHOTO = "PHOTO", "ID photo"
+        FORM_C = "FORM_C", "Form C"
 
     guest = models.ForeignKey(Guest, on_delete=models.CASCADE, related_name="log")
     action = models.CharField(max_length=8, choices=Action.choices)
@@ -103,6 +107,33 @@ class GuestLog(models.Model):
 
     def __str__(self):
         return f"{self.get_action_display()}: {self.guest}"
+
+
+def private_files():
+    """Files that are never on a public address (settings.STORAGES["private"])."""
+    return storages["private"]
+
+
+def id_photo_path(photo, filename) -> str:
+    return f"id-photos/{uuid.uuid4().hex}.jpg"
+
+
+class GuestIdPhoto(models.Model):
+    """A photo of the guest's ID proof. Optional. Seen only through the API, by those who may edit the guest."""
+
+    guest = models.ForeignKey(Guest, on_delete=models.CASCADE, related_name="id_photos")
+    image = models.FileField(storage=private_files, upload_to=id_photo_path)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+
+    MODULE = "GUESTS"
+    MOST = 4  # per guest: front and back of two proofs
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"ID photo of {self.guest}"
 
 
 class Booking(AuditModel):
@@ -398,3 +429,63 @@ def _overlap(a, b) -> bool:
     lo = max(a.valid_from or date.min, b.valid_from or date.min)
     hi = min(a.valid_to or date.max, b.valid_to or date.max)
     return lo <= hi
+
+
+class FormC(AuditModel):
+    """
+    Particulars of one foreign guest of a booking, for the report to the FRRO within 24 hours. The
+    Immigration and Foreigners Rules 2025 call it Form III; hotels still say Form C. Optional here: a
+    missing form never stops a booking, check-in or check-out. StayHub does not send it: staff enter it
+    on the FRRO website and note that here.
+    """
+
+    class Sex(models.TextChoices):
+        MALE = "M", "Male"
+        FEMALE = "F", "Female"
+        OTHER = "O", "Other"
+
+    booking = models.ForeignKey(Booking, on_delete=models.PROTECT, related_name="form_cs")
+    full_name = models.CharField("Name as in the passport", max_length=150)
+    sex = models.CharField(max_length=1, blank=True, choices=Sex.choices)
+    date_of_birth = models.DateField(null=True, blank=True)
+    nationality = models.CharField(max_length=80, blank=True)
+    home_address = models.CharField("Address in home country", max_length=300, blank=True)
+    phone_india = models.CharField("Phone in India", max_length=20, blank=True)
+    email = models.EmailField(blank=True)
+
+    passport_no = models.CharField("Passport number", max_length=30, blank=True)
+    passport_place = models.CharField("Passport issued at", max_length=80, blank=True)
+    passport_issued = models.DateField("Passport issued on", null=True, blank=True)
+    passport_expires = models.DateField("Passport valid until", null=True, blank=True)
+    visa_no = models.CharField("Visa or OCI number", max_length=30, blank=True)
+    visa_type = models.CharField("Visa type", max_length=40, blank=True)
+    visa_place = models.CharField("Visa issued at", max_length=80, blank=True)
+    visa_issued = models.DateField("Visa issued on", null=True, blank=True)
+    visa_expires = models.DateField("Visa valid until", null=True, blank=True)
+
+    arrived_india = models.DateField("Date of arrival in India", null=True, blank=True)
+    arrived_from = models.CharField(max_length=120, blank=True)
+    previous_stay = models.CharField("Previous place of stay", max_length=150, blank=True)
+    purpose = models.CharField("Purpose of visit", max_length=80, blank=True)
+    next_destination = models.CharField(max_length=120, blank=True)
+    remarks = models.CharField(max_length=300, blank=True)
+
+    frro_ref = models.CharField("FRRO reference", max_length=60, blank=True)
+    sent_at = models.DateTimeField("Entered on the FRRO website", null=True, blank=True)
+    departure_sent_at = models.DateTimeField("Departure entered", null=True, blank=True)
+
+    EDIT_LEVEL = Level.DESK
+    SCOPE_PATH = "booking__property__org_unit__path"
+    MODULE = "GUESTS"
+    # What a returning guest need not be asked again.
+    KEEP = ("full_name", "sex", "date_of_birth", "nationality", "home_address", "phone_india", "email", "passport_no",
+            "passport_place", "passport_issued", "passport_expires", "visa_no", "visa_type", "visa_place",
+            "visa_issued", "visa_expires")
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = "Form C"
+        verbose_name_plural = "Form C"
+
+    def __str__(self):
+        return f"Form C: {self.full_name}"

@@ -34,6 +34,7 @@ services:
       - "8000:8000"
     volumes:
       - media:/app/media
+      - private:/app/private_files
 
   frontend:
     build:
@@ -48,3 +49,4 @@ services:
 volumes:
   dbdata:
   media:
+  private:

@@ -9,77 +9,52 @@ Guests API: everyone who booked, from every source.
     POST  /api/guests/<id>/vip/      {vip: true | false}
     POST  /api/guests/<id>/block/    {reason, note}
     POST  /api/guests/<id>/unblock/  {note}
+    POST  /api/guests/<id>/photos/   a photo of the ID proof (multipart field "file"); optional
+    GET   /api/guests/<id>/photos/<photo>/     the picture; DELETE removes it
 
 Stays, nights and spend count only the bookings the user may see. The profile itself (VIP, note, block
 list) is one for the whole state. "Spend" is what the guest paid for: stays billed to a department or
-company are left out.
+company are left out. A guest who spent enough (guest_vip_spend) is a VIP without being marked.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
 from decimal import Decimal
+from io import BytesIO
 
+from django.core.files.base import ContentFile
 from django.db import transaction
-from django.db.models import (Count, DecimalField, DurationField, ExpressionWrapper, F, Max, OuterRef, Q, Subquery, Sum,
-                              Value)
-from django.db.models.functions import Coalesce
+from django.db.models import Count, F, Q
+from django.http import FileResponse
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
+from PIL import Image, ImageOps, UnidentifiedImageError
 from rest_framework import serializers, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.generics import get_object_or_404
+from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from apps.billing.models import FolioCharge
 from apps.bookings import guests as G
-from apps.bookings.api import STAYED, booking_row
-from apps.bookings.models import Booking, Guest, GuestLog
+from apps.bookings.api import booking_row
+from apps.bookings.guests import STAYED, figures, vip_filter, vip_spend
+from apps.bookings.models import Booking, Guest, GuestIdPhoto, GuestLog
 from apps.core.permissions import ModulePermission
 from apps.core.scoping import can_edit_model, can_view, is_super, scope_queryset
 from apps.geography.models import IdProofType, Nationality
-from apps.system.models import GeneralSetting
 
 from .models import GuestBlockReason
 
-ZERO = Decimal(0)
-MONEY = DecimalField(max_digits=14, decimal_places=2)
+PHOTO_TYPES = ("JPEG", "PNG", "WEBP")
+PHOTO_MB = 10
 SORTS = {"spend": ("-spend", "-stays"), "stays": ("-stays", "-spend"), "last": (F("last").desc(nulls_last=True),),
          "name": ("guest__full_name",)}
 DETAILS = {"full_name": "name", "mobile": "mobile", "email": "email", "city": "city", "address": "address",
            "designation": "designation", "nationality": "nationality", "id_proof_type": "ID proof",
            "id_proof_no": "ID proof"}
-
-
-def vip_spend() -> Decimal:
-    """Guests who spent this much are listed with the VIPs (general setting guest_vip_spend, 0 = off)."""
-    value = GeneralSetting.objects.filter(key="guest_vip_spend", is_active=True).values_list("value", flat=True).first()
-    try:
-        return Decimal(int(value)) if value is not None else Decimal(40000)
-    except ValueError:
-        return Decimal(40000)
-
-
-def figures(user):
-    """One row per guest with a booking in the user's scope: stays, nights, spend, last stay."""
-    stayed = Q(status__in=STAYED)
-    own = stayed & (Q(account=None) | Q(pay_at_desk=True))
-    folio = (FolioCharge.objects.filter(booking=OuterRef("pk"), is_void=False).order_by().values("booking")
-             .annotate(t=Sum("total")).values("t"))
-    return (scope_queryset(Booking.objects.all(), user).order_by()
-            .annotate(length=ExpressionWrapper(F("check_out") - F("check_in"), output_field=DurationField()),
-                      cost=Coalesce(Subquery(folio, output_field=MONEY), F("total_amount"), output_field=MONEY))
-            .values("guest")
-            .annotate(stays=Count("id", filter=stayed), nights=Sum("length", filter=stayed),
-                      spend=Coalesce(Sum("cost", filter=own), Value(ZERO), output_field=MONEY),
-                      last=Max("check_in", filter=stayed),
-                      in_house=Count("id", filter=Q(status=Booking.Status.CHECKED_IN))))
-
-
-def vip_filter(limit: Decimal) -> Q:
-    q = Q(guest__is_vip=True)
-    return q | Q(spend__gte=limit) if limit else q
 
 
 def shown_id(g: Guest) -> str:
@@ -93,9 +68,31 @@ def guest_row(g: Guest, f: dict | None, limit: Decimal) -> dict:
     f = f or {}
     spend = Decimal(f.get("spend") or 0).quantize(Decimal("0.01"))
     return {"id": g.id, "full_name": g.full_name, "mobile": g.mobile, "city": g.city, "designation": g.designation,
-            "is_vip": g.is_vip, "top_spender": bool(limit and spend >= limit), "is_blocked": g.is_blocked,
+            "is_vip": g.is_vip, "vip_by_spend": bool(limit and spend >= limit), "is_blocked": g.is_blocked,
             "stays": f.get("stays", 0), "nights": f["nights"].days if f.get("nights") else 0, "spend": spend,
             "last_stay": f.get("last"), "in_house": bool(f.get("in_house"))}
+
+
+def clean_photo(f) -> bytes:
+    """
+    The upload as a plain JPEG of readable size. Making it anew drops hidden data such as the place where the
+    phone took it, and anything that is not a picture.
+    """
+    if f is None:
+        raise ValidationError({"file": "Choose a photo."})
+    if f.size > PHOTO_MB * 1024 * 1024:
+        raise ValidationError({"file": f"The photo is larger than {PHOTO_MB} MB."})
+    try:
+        img = Image.open(f, formats=PHOTO_TYPES)
+        if img.width * img.height > 60_000_000:
+            raise ValidationError({"file": "The photo has too many pixels. Take it again at a smaller size."})
+        img = ImageOps.exif_transpose(img)
+        img.thumbnail((1800, 1800))
+        out = BytesIO()
+        img.convert("RGB").save(out, "JPEG", quality=82)
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError, ValueError):
+        raise ValidationError({"file": "This file is not a photo StayHub can read. Use a JPG, PNG or WEBP."}) from None
+    return out.getvalue()
 
 
 class GuestSerializer(serializers.ModelSerializer):
@@ -185,6 +182,9 @@ class GuestViewSet(viewsets.GenericViewSet):
                      "by": x.user.get_full_name() if x.user_id else ""} for x in g.log.select_related("user")[:30]],
             "id_proof_types": [{"id": t.id, "name": t.name} for t in IdProofType.objects.filter(is_active=True)],
             "nationalities": [{"id": t.id, "name": t.name} for t in Nationality.objects.filter(is_active=True)],
+            "photos": [{"id": x.id, "at": x.uploaded_at, "by": x.uploaded_by.get_full_name() if x.uploaded_by_id else ""}
+                       for x in g.id_photos.select_related("uploaded_by")] if edit else [],
+            "photos_most": GuestIdPhoto.MOST,
             "block_reasons": [{"id": r.id, "name": r.name} for r in GuestBlockReason.objects.filter(is_active=True)],
             "actions": (["edit"] if edit else []) + (["vip"] if edit and G.may_block(user) else [])
             + (["block"] if G.may_block(user) and not g.is_blocked else [])
@@ -214,6 +214,40 @@ class GuestViewSet(viewsets.GenericViewSet):
         what = list(dict.fromkeys(DETAILS[k] for k in changed if k in DETAILS))
         if what:
             G.log(g, GuestLog.Action.DETAILS, request.user, ", ".join(what))
+        return Response(self._detail(g))
+
+    @extend_schema(request={"multipart/form-data": OpenApiTypes.OBJECT}, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
+    @transaction.atomic
+    def photos(self, request, pk=None):
+        g = self._locked()
+        if g.id_photos.count() >= GuestIdPhoto.MOST:
+            raise ValidationError({"detail": f"There are already {GuestIdPhoto.MOST} photos. Remove one first."})
+        photo = GuestIdPhoto(guest=g, uploaded_by=request.user)
+        photo.image.save("id.jpg", ContentFile(clean_photo(request.FILES.get("file"))), save=True)
+        G.log(g, GuestLog.Action.PHOTO, request.user, "added")
+        return Response(self._detail(g), status=201)
+
+    @extend_schema(responses=OpenApiTypes.BINARY)
+    @action(detail=True, methods=["get", "delete"], url_path=r"photos/(?P<photo>\d+)", url_name="photo")
+    @transaction.atomic
+    def photo(self, request, pk=None, photo=None):
+        g = self.get_object()
+        if not can_edit_model(request.user, Guest):
+            raise PermissionDenied("Only those who may change guest details see the ID photo.")
+        p = get_object_or_404(g.id_photos, pk=photo)
+        if request.method == "GET":
+            try:
+                r = FileResponse(p.image.open("rb"), content_type="image/jpeg")
+            except FileNotFoundError:
+                raise NotFound("The picture file is missing on the server.") from None
+            r["Cache-Control"] = "private, no-store"
+            r["X-Content-Type-Options"] = "nosniff"
+            return r
+        storage, name = p.image.storage, p.image.name
+        p.delete()
+        transaction.on_commit(lambda: storage.delete(name))
+        G.log(g, GuestLog.Action.PHOTO, request.user, "removed")
         return Response(self._detail(g))
 
     def _locked(self) -> Guest:

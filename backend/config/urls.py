@@ -10,6 +10,7 @@ StayHub web addresses.
     /api/properties/        guest houses: list, detail, add a guest house, add rooms
     /api/users/             user management (Super admin only)
     /api/bookings/          bookings: availability, quote, create, modify, cancel, check-in, check-out
+    /api/form-c/            particulars of foreign guests for the FRRO (optional)
     /api/bookings/calendar/ room calendar: rooms by night for one guest house
     /api/govt-quotas/       rooms kept for govt bookings (Super admin sets them)
     /api/approvals/         govt rate, discount and refund requests waiting for a decision
@@ -48,6 +49,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from apps.billing.api import (FolioViewSet, GatewayOrderViewSet, InvoiceViewSet, PaymentViewSet, cash_report,
                               credit_outstanding, credit_settle)
 from apps.bookings.api import ApprovalViewSet, BookingViewSet, GovtQuotaViewSet
+from apps.bookings.formc import FormCViewSet
 from apps.channels.api import ChannelsViewSet
 from apps.core.api import register_app_masters
 from apps.corporate.api import AccountViewSet, RequisitionViewSet
@@ -94,6 +96,7 @@ router.register("rates", RatesViewSet, basename="rates")
 router.register("channels", ChannelsViewSet, basename="channels")
 router.register("reports", ReportsViewSet, basename="reports")
 router.register("accounting", AccountingViewSet, basename="accounting")
+router.register("form-c", FormCViewSet, basename="form-c")
 router.register("corporate/accounts", AccountViewSet, basename="corporate-accounts")
 router.register("corporate/requisitions", RequisitionViewSet, basename="corporate-requisitions")
 
