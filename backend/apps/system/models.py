@@ -19,6 +19,7 @@ class OrganisationProfile(ActiveModel):
     invoice_footer = models.CharField(max_length=200, blank=True)
 
     MODULE = "SUPERADMIN"
+    ONE_ROW = True  # changed, never added to
 
     def __str__(self):
         return self.legal_name

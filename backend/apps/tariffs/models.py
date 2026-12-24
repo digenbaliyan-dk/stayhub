@@ -6,7 +6,7 @@ Head office owns the rate card. Clusters and guest houses change prices only thr
 """
 
 from django.conf import settings
-
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from apps.core.models import ActiveModel, AuditModel, Level, MasterModel
@@ -118,6 +118,12 @@ class CancellationPolicy(MasterModel):
 
     class Meta(MasterModel.Meta):
         verbose_name_plural = "cancellation and refund policies"
+
+    def clean(self):
+        for slab in self.slabs if isinstance(self.slabs, list) else [None]:
+            days, percent = (slab.get("days_before"), slab.get("refund_percent")) if isinstance(slab, dict) else (None, None)
+            if type(days) is not int or days < 0 or type(percent) not in (int, float) or not 0 <= percent <= 100:
+                raise ValidationError({"slabs": "Each line needs the days before arrival and a refund from 0 to 100%."})
 
 
 class CancellationReason(MasterModel):

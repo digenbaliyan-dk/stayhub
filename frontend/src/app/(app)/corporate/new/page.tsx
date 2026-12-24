@@ -78,7 +78,7 @@ function OfficialForm({ mode, o, r, account }: { mode: Mode; o: Options; r: Requ
   const cat = o.guest_categories.find((g) => String(g.id) === category);
   const members = membersFrom(f.names);
   const adults = Math.max(Number(f.adults) || 0, members.length + 1);
-  const datesOk = f.check_out > f.check_in;
+  const datesOk = !!f.check_in && f.check_out > f.check_in;
   const avail = useApi<{ nights: number; room_types: RoomType[] }>(
     f.property && category && datesOk ? `/api/bookings/availability/?property=${f.property}&check_in=${f.check_in}&check_out=${f.check_out}&guest_category=${category}` : null);
   const types = avail.data?.room_types ?? [];

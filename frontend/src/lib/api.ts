@@ -51,7 +51,7 @@ async function refreshAccess(): Promise<boolean> {
 export async function api<T = unknown>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (typeof init.body === "string" && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (tokens.access) headers.set("Authorization", `Bearer ${tokens.access}`);
   let r: Response;
   try {
@@ -61,10 +61,10 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, ret
   }
   if (r.status === 401 && retry && (await refreshAccess())) return api<T>(path, init, false);
   if (!r.ok) {
-    let msg = r.statusText;
+    let msg = r.status >= 500 ? "StayHub could not save or load this. Please try once more. If it happens again, tell the Super admin." : r.statusText;
     try {
       const body = await r.json();
-      msg = body.detail || JSON.stringify(body);
+      msg = typeof body.detail === "string" ? body.detail : JSON.stringify(body);
     } catch {}
     throw new ApiError(r.status, msg);
   }

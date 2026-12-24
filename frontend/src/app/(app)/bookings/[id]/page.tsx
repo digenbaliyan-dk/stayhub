@@ -328,7 +328,7 @@ function CheckInDialog({ d, o, onClose, onDone }: DialogProps) {
 
 function PayDialog({ d, o, checkout, onClose, onDone }: DialogProps & { checkout: boolean }) {
   const due = Math.max(0, Number(d.balance));
-  const [amount, setAmount] = useState(due ? String(due) : "");
+  const [amount, setAmount] = useState(due && !(checkout && d.account_name && !d.pay_at_desk) ? String(due) : "");
   const [mode, setMode] = useState("");
   const [reference, setReference] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -343,7 +343,7 @@ function PayDialog({ d, o, checkout, onClose, onDone }: DialogProps & { checkout
   return (
     <Modal title={checkout ? "Check out" : "Record payment"} onClose={onClose}
       subtitle={`Balance ${inr(due)}${checkout && d.account_name && !d.pay_at_desk ? `. Anything unpaid is billed to ${d.account_name}.` : ""}`}
-      footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button disabled={!checkout && (!Number(amount) || !mode)} onClick={save}>{checkout ? "Check out" : "Save payment"}</Button></>}>
+      footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button disabled={Number(amount) > 0 ? !mode : !checkout} onClick={save}>{checkout ? "Check out" : "Save payment"}</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Amount (₹)"><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
         <Field label="Paid by">

@@ -128,7 +128,9 @@ export const STATUS_TONE: Record<Status, "neutral" | "blue" | "green" | "amber" 
 
 export const RATE_LABEL = { public: "Public rate", govt: "Govt rate", free: "Complimentary" } as const;
 
+/** YYYY-MM-DD, or "" for an invalid date: a date box is empty while someone clears or retypes it. */
 export const toISO = (d: Date) => {
+  if (Number.isNaN(d.getTime())) return "";
   const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
   return z.toISOString().slice(0, 10);
 };

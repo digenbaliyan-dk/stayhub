@@ -107,6 +107,10 @@ DATABASES = {
         conn_max_age=60,
     )
 }
+if DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3":
+    # SQLite lets one person write at a time. Take the write turn when a change starts and wait for it
+    # up to 30 seconds; otherwise two people saving together get "database is locked".
+    DATABASES["default"].setdefault("OPTIONS", {}).update({"transaction_mode": "IMMEDIATE", "timeout": 30})
 
 AUTH_USER_MODEL = "users.User"
 

@@ -67,7 +67,7 @@ function NewBooking() {
   const cat = o?.guest_categories.find((g) => String(g.id) === guestCategory);
   const src = o?.sources.find((s) => String(s.id) === source);
   const isGovt = cat && cat.tariff_basis !== "public";
-  const datesOk = f.check_out > f.check_in;
+  const datesOk = !!f.check_in && f.check_out > f.check_in;
   const avail = useApi<Avail>(property && guestCategory && datesOk ? `/api/bookings/availability/?property=${property}&check_in=${f.check_in}&check_out=${f.check_out}&guest_category=${guestCategory}` : null);
 
   const roomList = Object.entries(rooms).filter(([, q]) => q > 0).map(([c, q]) => ({ room_category: Number(c), quantity: q }));
@@ -121,7 +121,7 @@ function NewBooking() {
   const known = useGuestLookup(guest.mobile);
   const waits = [...(quote?.approvals_needed ?? []), ...(known?.blocked && !known.may_allow ? ["The guest is on the block list."] : [])];
   const problems = quote ? Object.values(quote.problems) : [];
-  const ready = !!quote && !problems.length && guest.full_name && guest.mobile && source;
+  const ready = !!quote && !problems.length && guest.full_name && guest.mobile && source && (!(Number(advance.amount) > 0) || advance.mode);
 
   return (
     <div>
@@ -260,7 +260,7 @@ function NewBooking() {
               <Field label="Advance received (₹)"><Input type="number" min={0} value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} /></Field>
               {Number(advance.amount) > 0 && (
                 <>
-                  <Field label="Paid by">
+                  <Field label="Paid by" hint={advance.mode ? undefined : "Needed when an advance is taken."}>
                     <Select className="w-full" value={advance.mode} onChange={(e) => setAdvance({ ...advance, mode: e.target.value })}>
                       <option value="">Choose</option>
                       {o?.payment_modes.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}

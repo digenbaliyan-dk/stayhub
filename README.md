@@ -18,6 +18,7 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Five access levels** | L1 State HQ > L2 Head office > L3 District/cluster > L4 Guest house > L5 Desk staff. Every user sees only data from their own unit and the units below it. |
 | **Logins** | Only the Super admin creates users and decides who gets govt rates and who may approve what. |
 | **REST API** (`/api/`) | One endpoint per master, already scoped and permission-checked. Interactive docs at `/api/docs/`. |
+| **Entry forms for masters** | Open **Masters**, choose a list, then **Add** or the pencil. The form shows only what your level may change. Lists with a screen of their own (rooms, rate card, accounts, site mapping) link to that screen. |
 | **Dashboard** (`frontend/`) | **Next.js + TypeScript + Tailwind + ECharts**. Login, a menu that changes with the user's role, KPI tiles and charts, Properties, Masters and Users screens. |
 | **Seed data** | 49 guest houses in 6 clusters, 988 rooms with the same room counts and rates as the demo HTML, and 14 demo users (one per role, plus a second housekeeping attendant). |
 | **Excel import** | Brings old guest house data in from an Excel sheet (`import_excel`). |
@@ -39,7 +40,7 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Accounting files** | Double-entry files for Tally (XML) and the state accounts system (Excel, CSV), ledger names and head codes, a warning before the same days go out twice, and GSTR-1 working sheets. |
 | **Corporate & govt** | Letters asking for rooms from departments and companies, allotment and regret letters (PDF), group bookings with every name, accounts with contacts, credit limit and agreed discount, and a statement of account (PDF, Excel). |
 | **Guests** | Everyone who booked, from every source, with stays, nights and spend; notes for staff, VIPs, a block list whose bookings wait for head office, and a returning-guest hint on a new booking. |
-| **Tests** | 176 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Tests** | 181 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -126,6 +127,7 @@ These are for trying the system. Before real use, the Super admin changes their 
 * As `ho.admin`, open **Approvals**: a booking for *Infotech Solutions* waits because it goes above the company's credit limit. Then open **Corporate & govt → Accounts → Infotech Solutions** to see what it owes and its statement.
 * As `fd.sukhatal`, open **Guests** and choose *Blocked*. Copy the mobile number, start a **New booking** and type it: StayHub shows who it is and that the booking will wait. As `ho.admin`, the demo booking for that guest is under **Approvals**.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
+* As `pm.sukhatal`, open **Masters → Block floors** and click **Add**: the new block can then be chosen when you add rooms. As `ho.admin`, open *Cancellation and refund policies* and click the pencil to change how much is given back.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
 
@@ -211,7 +213,7 @@ If any row has a mistake, nothing is saved and the rows to fix are listed. More 
 ## How the access rules work
 
 * **Org units** form a tree: *Uttarakhand Tourism (State HQ)* > *KMVN Head Office* > *6 clusters* > *49 guest houses*. Each user is attached to one unit and sees that unit and everything under it.
-* **Roles** (Super admin, Head office admin, Cluster manager, Property manager, Front desk, Housekeeping, and others) give *Full*, *View only* or *No access* to each module. The Super admin can change these in Django admin under *Roles*, or give one user an exception (*User permission override*).
+* **Roles** (Super admin, Head office admin, Cluster manager, Property manager, Front desk, Housekeeping, and others) give *Full*, *View only* or *No access* to each module. The Super admin can change these under **Masters → Roles / Role permissions**, or give one user an exception (*User permission overrides*).
 * **Masters** also have an owner level. For example, room categories are edited only by head office and above; a guest house can update its own phone number and photos; only head office adds a new guest house.
 * The same rules apply in the dashboard, the API and Django admin. The code is in `backend/apps/core/scoping.py`.
 
