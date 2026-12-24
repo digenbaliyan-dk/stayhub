@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { ApprovalBox } from "@/components/approval-box";
+import { BookingFeedbackCard } from "@/components/feedback/booking-card";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -154,6 +155,7 @@ export default function BookingPage() {
               <p className="text-mute">ID: {d.guest.id_proof_no ? `${d.guest.id_proof_type_name} ${d.guest.id_proof_no}` : "not given yet"}</p>
             </CardBody>
           </Card>
+          {d.status === "CHECKED_OUT" && me?.menu.some((m) => m.code === "FEEDBACK" || m.code === "FRONTDESK") && <BookingFeedbackCard booking={d.id} />}
           {(d.members.length > 0 || can("members")) && (
             <Card>
               <CardHeader title="Others in the group" subtitle={d.members.length ? `${d.members.length + 1} people with the leader` : "No names yet"} />

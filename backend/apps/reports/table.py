@@ -22,8 +22,8 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 from apps.billing.pdf import BODY, H1, SMALL, SOFT, _grid, _inr
 from apps.system.models import OrganisationProfile
 
-NUMBERS = ("int", "money", "percent")
-WIDTH = {"text": 24, "date": 12, "int": 11, "money": 16, "percent": 11}  # Excel column widths
+NUMBERS = ("int", "money", "percent", "rating")
+WIDTH = {"text": 24, "date": 12, "int": 11, "money": 16, "percent": 11, "rating": 11}  # Excel column widths
 PDF_ROWS = 1500
 # Indian grouping: 12,34,567.00
 RUPEES = r'[>=10000000]##\,##\,##\,##0.00;[>=100000]##\,##\,##0.00;##,##0.00'
@@ -32,7 +32,7 @@ RUPEES = r'[>=10000000]##\,##\,##\,##0.00;[>=100000]##\,##\,##0.00;##,##0.00'
 @dataclass
 class Col:
     name: str
-    kind: str = "text"  # text, date, int, money, percent
+    kind: str = "text"  # text, date, int, money, percent, rating (1 to 5, one decimal)
     total: bool = False  # add up in the last row
 
 
@@ -64,7 +64,7 @@ def _cell(ws, value, kind="text", bold=False):
         c.data_type = "s"  # a name that starts with "=" must never run as a formula
     if kind == "money":
         c.number_format = RUPEES
-    elif kind == "percent":
+    elif kind in ("percent", "rating"):
         c.number_format = "0.0"
     elif kind == "date" and isinstance(value, date):
         c.number_format = "dd-mm-yyyy"
@@ -128,7 +128,7 @@ H2 = ParagraphStyle("rh2", parent=BODY, fontName="Helvetica-Bold", fontSize=10, 
 
 def grid(t: Table, width: float):
     """The table for a PDF page; text wraps, numbers stay on one line at the right."""
-    wide = {"text": 2.0, "date": 1.05, "int": 0.9, "money": 1.35, "percent": 1.0}
+    wide = {"text": 2.0, "date": 1.05, "int": 0.9, "money": 1.35, "percent": 1.0, "rating": 0.9}
     w = [wide[c.kind] for c in t.cols]
     widths = [width * x / sum(w) for x in w]
     head_right = ParagraphStyle("hr", parent=CELL, fontName="Helvetica-Bold", alignment=TA_RIGHT)

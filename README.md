@@ -39,7 +39,8 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Accounting files** | Double-entry files for Tally (XML) and the state accounts system (Excel, CSV), ledger names and head codes, a warning before the same days go out twice, and GSTR-1 working sheets. |
 | **Corporate & govt** | Letters asking for rooms from departments and companies, allotment and regret letters (PDF), group bookings with every name, accounts with contacts, credit limit and agreed discount, and a statement of account (PDF, Excel). |
 | **Guests** | Everyone who booked, from every source, with stays, nights and spend; notes for staff, VIPs, a block list whose bookings wait for head office, and a returning-guest hint on a new booking. |
-| **Tests** | 176 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Feedback** | A one-minute survey the guest opens on the phone after the stay, reviews from Google and booking sites typed in, replies to unhappy guests, ratings by guest house, and a list of guests still to ask. |
+| **Tests** | 194 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -125,6 +126,7 @@ These are for trying the system. Before real use, the Super admin changes their 
 * As `protocol`, open **Corporate & govt**: two letters are waiting. Click **Allot rooms** on one, confirm, and open the **Allotment letter**. Click **Refuse** on the other and open its **Regret letter** under *Answered*.
 * As `ho.admin`, open **Approvals**: a booking for *Infotech Solutions* waits because it goes above the company's credit limit. Then open **Corporate & govt → Accounts → Infotech Solutions** to see what it owes and its statement.
 * As `fd.sukhatal`, open **Guests** and choose *Blocked*. Copy the mobile number, start a **New booking** and type it: StayHub shows who it is and that the booking will wait. As `ho.admin`, the demo booking for that guest is under **Approvals**.
+* As `fd.sukhatal`, open **Feedback → Ask guests** and click **Copy message** for a guest. Paste the link from it into the browser: that is the page the guest sees. Give 2 stars and send. As `pm.sukhatal`, the **Dashboard** now shows a low rating without a reply: open it and write one.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -145,6 +147,7 @@ python manage.py seed_night_audit
 python manage.py seed_channels
 python manage.py seed_corporate
 python manage.py seed_guests
+python manage.py seed_feedback
 python manage.py runserver
 ```
 
@@ -234,6 +237,7 @@ stayhub/
 │   │   ├── finance/        7. GST, invoice series, payment modes, gateways, Tally mapping
 │   │   ├── restaurant/     menu, tables, food orders, kitchen tickets, restaurant bills
 │   │   ├── corporate/      room requests, letters, department and company accounts
+│   │   ├── feedback/       guest survey, reviews and replies, survey links to send
 │   │   ├── nightaudit/     business date, day close, day-end report
 │   │   ├── channels/       9. booking sources, room mapping, sending to and receiving from OTAs
 │   │   ├── reports/        reports, GST return sheets, files for Tally and the state system
@@ -548,6 +552,28 @@ Every block, VIP mark, note and change of details is in the guest's **History** 
 
 **Not built:** Form C for foreign guests, uploading a photo of the ID, joining two profiles of the same person, and recognising a blocked guest who gives another mobile number.
 
+## Feedback
+
+![Feedback](docs/screenshots/44-feedback.png)
+
+**Asking the guest.** *Feedback → Ask guests* lists everyone who checked out in the last 7 days. **WhatsApp** opens WhatsApp with the message and the guest's own link ready; press send there. **Copy message** is for SMS or email. The same buttons are on the page of a finished booking.
+
+* The guest needs no login. The page asks for 1 to 5 stars, room, cleanliness, staff and food if they like, and a comment. A link can be answered once, up to 60 days after check-out.
+* Ask **every** guest. Google does not allow asking only the happy ones, so after the survey the Google link is offered to all, whatever stars they gave.
+* Guests can open the link only when StayHub runs on a server with a web address. If that address is not the one staff use, the Super admin sets it in Django admin under *General settings*, `public_web_address`. The message itself is `feedback_message`.
+
+![The guest's survey](docs/screenshots/45-survey.png)
+
+**Reviews.** All reviews of the chosen days with the average, the share of happy guests, ratings by area, the trend, and the lowest and best rated guest houses (3 reviews or more).
+
+* **Add a review** copies one from Google, a booking site or the comment book. One typed in by mistake can be taken out, with a reason. A guest's own survey answer cannot be taken out or changed.
+* 1 or 2 stars **needs a reply**, and shows on the dashboard until it has one. Write the reply, then send it on WhatsApp, or copy it to Google or the booking site and mark it as posted.
+* **Google links** holds the review link of each guest house.
+* **Who does what:** the property manager and above reply, add reviews and set links. The front desk asks guests and reads. Accounts only reads.
+* *Reports → All reports* has **Guest ratings by guest house** and **Guest feedback**, as Excel or PDF.
+
+**Not built:** sending by itself after check-out (needs a WhatsApp Business or SMS provider), and reading or answering Google reviews from StayHub (needs Google's approval and verified profiles).
+
 ## Govt room quota
 
 ![Govt room quota](docs/screenshots/15-govt-quota.png)
@@ -565,7 +591,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 
 ## Next phases
 
-1. **Feedback and Super admin screens**, and an SMS or email on booking.
+1. **Super admin screen**, and an SMS, WhatsApp or email on booking and for feedback.
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
 3. **Connect a real channel manager** (rates and the OTA screens are done, in test mode).
 4. **State accounts system**: change the file to the department's own layout once it is known (`backend/apps/reports/state.py`).
@@ -581,7 +607,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
 | "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
-| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping`, `python manage.py seed_restaurant`, `python manage.py seed_night_audit`, `python manage.py seed_channels`, `python manage.py seed_corporate` and `python manage.py seed_guests`. |
+| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping`, `python manage.py seed_restaurant`, `python manage.py seed_night_audit`, `python manage.py seed_channels`, `python manage.py seed_corporate`, `python manage.py seed_guests` and `python manage.py seed_feedback`. |
 | Dashboard shows 0% occupancy | No bookings yet. On a demo computer run `python manage.py seed_bookings` (start-backend.bat does this once by itself). Never on the live server. |
 | Port 8000 or 3000 already in use | Close the other program, or restart the computer. |
 

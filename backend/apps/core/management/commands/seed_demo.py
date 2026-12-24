@@ -365,6 +365,8 @@ class Command(BaseCommand):
         GeneralSetting.objects.get_or_create(key="guest_vip_spend", defaults={
             "value": "40000", "value_type": "int",
             "description": "Guests who spent this much (Rs) are listed with the VIPs. 0 = only those marked VIP"})
+        for key, value, desc in D.FEEDBACK_SETTINGS:
+            GeneralSetting.objects.get_or_create(key=key, defaults={"value": value, "description": desc})
         for kind in ["sms", "whatsapp", "email", "tally", "state_accounts", "channel_manager"]:
             IntegrationSetting.objects.get_or_create(kind=kind, defaults={"is_active": False})
         for code, name, typ in [("INV-EN", "Tax invoice", "invoice"), ("RCP-EN", "Receipt", "receipt"),

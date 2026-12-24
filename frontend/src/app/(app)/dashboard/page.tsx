@@ -3,8 +3,9 @@
 import type { EChartsOption } from "echarts";
 import {
   ArrowDownRight, ArrowUpRight, BadgeCheck, BedDouble, CalendarClock, Hotel, IndianRupee, LogIn, LogOut, Percent,
-  TrendingUp,
+  Star, TrendingUp,
 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
@@ -266,6 +267,14 @@ export default function DashboardPage() {
               <MiniStat icon={LogOut} label="Departures today" value={num(k.departures_today)} />
               <MiniStat icon={BadgeCheck} label="Pending approvals" value={num(k.pending_approvals)} />
             </div>
+
+            {k.low_reviews_waiting > 0 && (
+              <Link href="/feedback?show=need" className="flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 hover:bg-red-100">
+                <Star className="h-4 w-4 shrink-0" />
+                <span><b>{num(k.low_reviews_waiting)} low rating{k.low_reviews_waiting === 1 ? "" : "s"}</b> from the last 30 days without a reply</span>
+                <span className="ml-auto shrink-0 font-semibold">Open</span>
+              </Link>
+            )}
 
             <div className="grid gap-6 xl:grid-cols-3">
               <Card className="xl:col-span-2">

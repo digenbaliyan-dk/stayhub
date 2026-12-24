@@ -63,6 +63,7 @@ INSTALLED_APPS = [
     "apps.nightaudit",
     "apps.reports",
     "apps.corporate",
+    "apps.feedback",
 ]
 
 MIDDLEWARE = [
