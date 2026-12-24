@@ -51,7 +51,7 @@ async function refreshAccess(): Promise<boolean> {
 export async function api<T = unknown>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (tokens.access) headers.set("Authorization", `Bearer ${tokens.access}`);
   let r: Response;
   try {
@@ -69,6 +69,14 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, ret
     throw new ApiError(r.status, msg);
   }
   return r.json() as Promise<T>;
+}
+
+/** A picture that needs the login, as an address for <img>. The caller frees it with URL.revokeObjectURL. */
+export async function pictureUrl(path: string, retry = true): Promise<string> {
+  const r = await fetch(`${API_URL}${path}`, { headers: tokens.access ? { Authorization: `Bearer ${tokens.access}` } : {} });
+  if (r.status === 401 && retry && (await refreshAccess())) return pictureUrl(path, false);
+  if (!r.ok) throw new Error(r.statusText || `Error ${r.status}`);
+  return URL.createObjectURL(await r.blob());
 }
 
 /** Open a PDF from the API (invoice, receipt) in a new browser tab, to view, print or save. */

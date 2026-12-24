@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { BlockGuest, EditGuest, UnblockGuest } from "@/components/guests/dialogs";
+import { IdPhotos } from "@/components/guests/photos";
 import { GuestTags } from "@/components/guests/tags";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
@@ -38,7 +39,7 @@ export default function GuestPage() {
       <PageTitle title={g.full_name} subtitle={[g.mobile, g.designation, g.city].filter(Boolean).join(" · ")}>
         <div className="flex flex-wrap items-center gap-2">
           <GuestTags g={g} />
-          {can("vip") && <Button variant="outline" onClick={async () => { const e = await send(`/api/guests/${g.id}/vip/`, "POST", { vip: !g.is_vip }); setError(e); if (!e) guest.reload(); }}><Star className="h-4 w-4" /> {g.is_vip ? "Remove VIP" : "Mark as VIP"}</Button>}
+          {can("vip") && (g.is_vip || !g.vip_by_spend) && <Button variant="outline" onClick={async () => { const e = await send(`/api/guests/${g.id}/vip/`, "POST", { vip: !g.is_vip }); setError(e); if (!e) guest.reload(); }}><Star className="h-4 w-4" /> {g.is_vip ? "Remove VIP mark" : "Mark as VIP"}</Button>}
           {can("block") && <Button variant="outline" onClick={() => setDialog("block")}><Ban className="h-4 w-4" /> Block</Button>}
           {can("unblock") && <Button variant="outline" onClick={() => setDialog("unblock")}><ShieldCheck className="h-4 w-4" /> Unblock</Button>}
           {can("book") && <Button onClick={() => router.push(`/bookings/new?${new URLSearchParams({ guest: g.full_name, mobile: g.mobile })}`)}><CalendarPlus className="h-4 w-4" /> New booking</Button>}
@@ -56,7 +57,7 @@ export default function GuestPage() {
       <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Tile label="Stays" value={String(g.stays)} />
         <Tile label="Nights" value={String(g.nights)} />
-        <Tile label="Spend" value={inr(Number(g.spend))} />
+        <Tile label="Spend" value={inr(Number(g.spend))} sub={g.vip_by_spend ? "VIP by spend" : undefined} />
         <Tile label="Last stay" value={g.last_stay ? fmtDate(g.last_stay) : "Not yet"} />
       </div>
 
@@ -106,6 +107,7 @@ export default function GuestPage() {
               )}
             </CardBody>
           </Card>
+          {can("edit") && <IdPhotos g={g} onDone={guest.reload} />}
           {g.log.length > 0 && (
             <Card>
               <CardHeader title="History" />
@@ -150,11 +152,12 @@ function Line({ k, v }: { k: string; v: string }) {
   return <div className="flex justify-between gap-4"><span className="text-mute">{k}</span><span className="whitespace-pre-line text-right text-ink">{v || "–"}</span></div>;
 }
 
-function Tile({ label, value }: { label: string; value: string }) {
+function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <Card className="p-4">
       <p className="text-xs font-semibold uppercase tracking-wide text-mute">{label}</p>
       <p className="tabular mt-1 text-xl font-bold text-ink">{value}</p>
+      {sub && <p className="text-xs text-mute">{sub}</p>}
     </Card>
   );
 }

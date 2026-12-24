@@ -7,6 +7,8 @@ import { useEffect, useState } from "react";
 
 import { ApprovalBox } from "@/components/approval-box";
 import { BookingFeedbackCard } from "@/components/feedback/booking-card";
+import { FormCCard } from "@/components/guests/form-c";
+import { PHOTO_TYPES, sendPhoto } from "@/components/guests/photos";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -156,6 +158,7 @@ export default function BookingPage() {
             </CardBody>
           </Card>
           {d.status === "CHECKED_OUT" && me?.menu.some((m) => m.code === "FEEDBACK" || m.code === "FRONTDESK") && <BookingFeedbackCard booking={d.id} />}
+          {d.form_c && <FormCCard key={d.id} d={d} onDone={b.reload} />}
           {(d.members.length > 0 || can("members")) && (
             <Card>
               <CardHeader title="Others in the group" subtitle={d.members.length ? `${d.members.length + 1} people with the leader` : "No names yet"} />
@@ -290,17 +293,32 @@ function CheckInDialog({ d, o, onClose, onDone }: DialogProps) {
   const [idType, setIdType] = useState(d.guest.id_proof_type ? String(d.guest.id_proof_type) : "");
   const [idNo, setIdNo] = useState(d.guest.id_proof_no);
   const [pick, setPick] = useState<Record<number, string>>({});
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   async function save() {
+    setBusy(true);
     const [, err] = await post(`/api/bookings/${d.id}/check_in/`, { id_proof_type: Number(idType) || null, id_proof_no: idNo, assignments: pick });
+    // The guest is in before the photo is sent, so a bad photo or a slow line never holds up a check-in.
+    const bad = !err && photo ? await sendPhoto(d.guest.id, photo) : null;
+    setBusy(false);
     if (err) setError(err);
+    else if (bad) setPhotoError(bad);
     else onDone();
+  }
+  if (photoError) {
+    return (
+      <Modal title="Checked in, but the photo was not saved" subtitle="You can add it later on the guest's profile." onClose={onDone} footer={<Button onClick={onDone}>Close</Button>}>
+        <ErrorNote error={photoError} />
+      </Modal>
+    );
   }
   // Housekeeping must have cleaned the room: dirty, occupied, out of order and blocked rooms are not offered.
   const usable = (rooms.data ?? []).filter((r) => r.is_active && !["Occupied", "Out of order", "Blocked", "Vacant dirty"].includes(r.status_name ?? ""));
   return (
     <Modal title="Check in" subtitle="Leave a room on Auto and the first inspected (or else clean) room of that type is given. Dirty rooms are not offered." onClose={onClose}
-      footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={save}><LogIn className="h-4 w-4" /> Check in</Button></>}>
+      footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button disabled={busy} onClick={save}><LogIn className="h-4 w-4" /> Check in</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="ID proof">
@@ -310,10 +328,16 @@ function CheckInDialog({ d, o, onClose, onDone }: DialogProps) {
             </Select>
           </Field>
           <Field label="ID number"><Input value={idNo} onChange={(e) => setIdNo(e.target.value)} /></Field>
+          {d.form_c && (
+            <Field label="Photo of the ID (optional)" className="sm:col-span-2" hint="For Aadhaar, use a copy with the first 8 digits hidden.">
+              <Input type="file" accept={PHOTO_TYPES} className="py-1.5" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+            </Field>
+          )}
         </div>
         {(d.guest.blocked || d.guest.is_vip || d.guest.staff_note) && (
           <p className="whitespace-pre-line rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{[d.guest.is_vip && "VIP guest.", d.guest.blocked && `On the block list: ${d.guest.blocked}.`, d.guest.staff_note].filter(Boolean).join(" ")}</p>
         )}
+        {d.form_c?.foreign && !d.form_c.forms.length && <p className="rounded-xl bg-blue-50 px-3 py-2 text-sm text-blue-800">Foreign guest: you can fill Form C on this booking after check-in. It does not hold up the check-in.</p>}
         {d.lines.map((l, i) => (
           <Field key={l.id} label={`Room ${i + 1}: ${l.room_category_name}`}>
             <Select className="w-full" value={pick[l.id] ?? ""} onChange={(e) => setPick({ ...pick, [l.id]: e.target.value })}>

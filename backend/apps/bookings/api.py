@@ -57,6 +57,7 @@ from apps.restaurant.services import open_orders_of
 from apps.rooms.models import PropertyRoomCategory, Room, RoomCategory
 from apps.tariffs.models import CancellationReason, DiscountType, MealPlan
 
+from . import formc as F
 from . import guests as G
 from . import services as S
 from .calendar import room_calendar
@@ -64,7 +65,6 @@ from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota, GroupMembe
 
 ACTIVE = {"is_active": True}
 ZERO = Decimal(0)
-STAYED = (Booking.Status.CHECKED_IN, Booking.Status.CHECKED_OUT)
 
 
 def _fk(model, **filters):
@@ -272,8 +272,9 @@ def booking_detail(b: Booking, user) -> dict:
         "guest": {"id": g.id, "full_name": g.full_name, "mobile": g.mobile, "email": g.email,
                   "id_proof_type": g.id_proof_type_id, "id_proof_type_name": str(g.id_proof_type or ""),
                   "id_proof_no": g.id_proof_no, "address": g.address, "city": g.city, "designation": g.designation,
-                  "is_vip": g.is_vip, "staff_note": g.staff_note,
+                  "is_vip": g.pk in G.vips([g.pk], user), "staff_note": g.staff_note,
                   "blocked": G.block_text(blocked) if blocked else ""},
+        "form_c": F.summary(b, user),
         "source": b.source_id,
         "members": [{"name": m.name, "designation": m.designation} for m in b.members.all()],
         "has_letter": has_letter(b),
@@ -520,12 +521,13 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         if not can_edit_model(request.user, Booking):
             raise PermissionDenied("Only those who make bookings may look up a guest.")
         found = list(G.same_number(request.query_params.get("mobile", "")).select_related("block_reason")
-                     .annotate(stays=Count("bookings", filter=Q(bookings__status__in=STAYED)))
+                     .annotate(stays=Count("bookings", filter=Q(bookings__status__in=G.STAYED)))
                      .order_by("-stays", "full_name")[:8])
         blocked = next((g for g in found if g.is_blocked), None)
+        vips = G.vips([g.pk for g in found], request.user)
         return Response({
             "guests": [{"id": g.id, "full_name": g.full_name, "email": g.email, "city": g.city,
-                        "designation": g.designation, "stays": g.stays, "is_vip": g.is_vip,
+                        "designation": g.designation, "stays": g.stays, "is_vip": g.pk in vips,
                         "staff_note": g.staff_note, "is_blocked": g.is_blocked} for g in found],
             "blocked": G.block_text(blocked) if blocked else "",
             "may_allow": G.may_allow(request.user),

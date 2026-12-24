@@ -1,5 +1,5 @@
 """
-Load demo guest notes, VIPs, a block list and one booking that waits because its guest is blocked.
+Load demo guest notes, VIPs, a block list, a foreign guest with a Form C, and one booking that waits because its guest is blocked.
 
     python manage.py seed_guests             add them
     python manage.py seed_guests --if-empty  only if no guest was marked yet and the demo data is loaded
@@ -21,9 +21,10 @@ from django.utils import timezone
 from apps.bookings import guests as G
 from apps.bookings.api import create_booking
 from apps.bookings.management.commands.seed_bookings import CITIES, FIRST, LAST
-from apps.bookings.models import Booking, Guest, GuestLog, mobile_key
+from apps.bookings.models import Booking, FormC, Guest, GuestLog, mobile_key
 from apps.bookings.services import availability
 from apps.channels.models import BookingSource
+from apps.geography.models import IdProofType, Nationality
 from apps.org.models import Property
 from apps.users.models import User
 
@@ -68,8 +69,24 @@ class Command(BaseCommand):
             G.log(g, A.BLOCK, by, G.block_text(g))
         if len(here) > 3:
             self._book(here[3], fd)
+        self._foreign(fd)
         self.stdout.write(self.style.SUCCESS(f"Demo guests marked: {Guest.objects.filter(is_vip=True).count()} VIP, "
                                              f"{len(blocked)} blocked."))
+
+    def _foreign(self, user) -> None:
+        """A guest in house with an OCI card, and a Form C still to be sent."""
+        b = Booking.objects.filter(property__short_name="Sukhatal", status="CHECKED_IN", account=None,
+                                   checked_in_at__isnull=False).select_related("guest").order_by("-checked_in_at").first()
+        if b is None:
+            return
+        g = b.guest
+        g.nationality = Nationality.objects.filter(code="OTHER").first()
+        g.id_proof_type, g.id_proof_no = IdProofType.objects.filter(is_for_foreigners=True).first(), "A00000000"
+        g.save()
+        FormC.objects.create(booking=b, full_name=g.full_name, nationality="American", phone_india=g.mobile,
+                             passport_no="A00000000", visa_no="OCI A000000", visa_type="OCI card", purpose="Tourism",
+                             arrived_from="Delhi", next_destination="Almora", created_by=user, updated_by=user)
+        G.log(g, A.FORM_C, user, f"{g.full_name}, {b.booking_no}: added")
 
     def _regulars(self, place, n) -> list[Guest]:
         """Guests with the most stays at one guest house."""
