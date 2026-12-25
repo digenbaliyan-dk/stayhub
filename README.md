@@ -19,7 +19,7 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Logins** | Only the Super admin creates users and decides who gets govt rates and who may approve what. |
 | **REST API** (`/api/`) | One endpoint per master, already scoped and permission-checked. Interactive docs at `/api/docs/`. |
 | **Entry forms for masters** | Open **Masters**, choose a list, then **Add** or the pencil. The form shows only what your level may change. Lists with a screen of their own (rooms, rate card, accounts, site mapping) link to that screen. |
-| **Dashboard** (`frontend/`) | **Next.js + TypeScript + Tailwind + ECharts**. Login, a menu that changes with the user's role, KPI tiles and charts, Properties, Masters and Users screens. |
+| **Dashboard** (`frontend/`) | **Next.js + TypeScript + Tailwind + ECharts**. Login, a menu that changes with the user's role, a picture dashboard, Properties, Masters and Users screens. |
 | **Seed data** | 49 guest houses in 6 clusters, 988 rooms with the same room counts and rates as the demo HTML, and 14 demo users (one per role, plus a second housekeeping attendant). |
 | **Excel import** | Brings old guest house data in from an Excel sheet (`import_excel`). |
 | **Guest house and room screens** | Open any guest house to edit its details and rooms, add a run of rooms (e.g. 201 to 210), or switch a room off. Head office adds new guest houses. Room counts per type always match the real rooms. |
@@ -45,6 +45,16 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Tests** | 228 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
+
+What the dashboard shows:
+
+* **Greeting:** today's check-ins and check-outs, and what waits for you (approvals, unhappy reviews, rooms to clean). Click one to open it.
+* **Tonight:** a guest house after dark, one floor per kind of room. A lit window is a taken room. For more than one guest house, or a big one, each window is 10%.
+* **Every guest house tonight** (offices): one tile per guest house. A bigger tile has more rooms, a darker one is fuller. Click a tile to open the guest house.
+* **Arriving today** (one guest house): the guests by name, those still to come first.
+* **Money and guests:** room earnings, a calendar of how full each night was, which booking source the money came from, and the check-ins and check-outs of the next seven days.
+
+Average room rate (ADR) and RevPAR are in **Reports & MIS**.
 
 ---
 
@@ -129,7 +139,7 @@ These are for trying the system. Before real use, the Super admin changes their 
 * As `ho.admin`, open **Approvals**: a booking for *Infotech Solutions* waits because it goes above the company's credit limit. Then open **Corporate & govt → Accounts → Infotech Solutions** to see what it owes and its statement.
 * As `fd.sukhatal`, open **Guests** and choose *Blocked*. Copy the mobile number, start a **New booking** and type it: StayHub shows who it is and that the booking will wait. As `ho.admin`, the demo booking for that guest is under **Approvals**.
 * As `fd.sukhatal`, open the **Bookings** list of guests in house and look for one with a **Form C** card marked *Not sent* (new demo databases only): print it, change it, mark it as sent.
-* As `fd.sukhatal`, open **Feedback → Ask guests** and click **Copy message** for a guest. Paste the link from it into the browser: that is the page the guest sees. Give 2 stars and send. As `pm.sukhatal`, the **Dashboard** now shows a low rating without a reply: open it and write one.
+* As `fd.sukhatal`, open **Feedback → Ask guests** and click **Copy message** for a guest. Paste the link from it into the browser: that is the page the guest sees. Give 2 stars and send. As `pm.sukhatal`, the **Dashboard** now names 1 unhappy review under your greeting: open it and write one.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * As `pm.sukhatal`, open **Masters → Block and floors** and click **Add**: the new block can then be chosen when you add rooms. As `ho.admin`, open *Cancellation and refund policies* and click the pencil to change how much is given back.
 * As `superadmin`, open **Super admin**. Under *Roles & limits* give Front desk *View only* on Reports & MIS, save, and sign in as `fd.sukhatal`: the page is now in the menu. Back as `superadmin`, *Activity log* shows who changed it, from what, to what.
@@ -333,7 +343,7 @@ Check-in may use an inspected or a clean room only; on *Auto* it takes an inspec
 
 ![Phone screen](docs/screenshots/21-housekeeping-phone.png)
 
-**Maintenance and complaints.** Anyone in housekeeping, and the front desk for guest complaints, can raise a ticket for a room or another place (kitchen, lobby). With *Room out of order* the room is not sold from the start date up to *Back in service from*, and on every later night until the ticket is fixed. The room calendar shows the period striped red, room availability and the dashboard's *Rooms free tonight* leave it out, and StayHub warns if the remaining rooms do not cover the bookings already taken. Supervisors and managers mark tickets *Being fixed* (with the technician), change the date, *Fixed* (with cost) or *Cancel*.
+**Maintenance and complaints.** Anyone in housekeeping, and the front desk for guest complaints, can raise a ticket for a room or another place (kitchen, lobby). With *Room out of order* the room is not sold from the start date up to *Back in service from*, and on every later night until the ticket is fixed. The room calendar shows the period striped red, room availability and the dashboard's free rooms tonight leave it out, and StayHub warns if the remaining rooms do not cover the bookings already taken. Supervisors and managers mark tickets *Being fixed* (with the technician), change the date, *Fixed* (with cost) or *Cancel*.
 
 ![Maintenance tickets](docs/screenshots/22-maintenance-tickets.png)
 

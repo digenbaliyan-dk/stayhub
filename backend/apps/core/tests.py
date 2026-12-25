@@ -88,6 +88,9 @@ class AccessRulesTest(SeededTestCase):
         self.assertEqual(ho["kpis"]["properties"], 49)
         self.assertEqual(pm["kpis"]["properties"], 1)
         self.assertEqual(self.client_for("hk.sukhatal").get("/api/dashboard/summary/").status_code, 403)
+        self.assertEqual(len(ho["houses"]), 49)
+        self.assertIsNone(ho["arriving"])  # guest names only on the dashboard of one guest house
+        self.assertEqual(sum(r["total"] for r in pm["rooms_tonight"]), pm["kpis"]["rooms"])
 
 
 class PropertyAndRoomMastersTest(SeededTestCase):

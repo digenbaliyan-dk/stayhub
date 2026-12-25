@@ -183,6 +183,16 @@ class DashboardFromBookingsTest(SeededTestCase):
         self.assertLessEqual(k["occupancy_tonight"], 100)
         self.assertEqual(k["pending_approvals"], ApprovalRequest.objects.filter(status="PENDING").count())
         self.assertEqual(sum(c["value"] for c in r.data["channel_mix"]) > 0, True)
+        # The house picture, the week ahead and the guest list agree with the figures above.
+        d = self.client_for("pm.sukhatal").get("/api/dashboard/summary/").data
+        sold = sum(c["sold"] for c in d["rooms_tonight"])
+        self.assertAlmostEqual(100 * sold / d["kpis"]["rooms"], d["kpis"]["occupancy_tonight"], delta=0.1)
+        self.assertEqual(len(d["week"]), 7)
+        short = self.client_for("pm.sukhatal").get("/api/dashboard/summary/?days=7").data
+        self.assertEqual(short["kpis"]["occupancy_change"], d["kpis"]["occupancy_change"])
+        self.assertEqual(d["week"][0]["arrivals"], d["kpis"]["arrivals_today"])
+        self.assertEqual(d["week"][0]["departures"], d["kpis"]["departures_today"])
+        self.assertEqual(len(d["arriving"]), d["kpis"]["arrivals_today"])
 
 
 class GovtQuotaTest(BookingTestCase):
