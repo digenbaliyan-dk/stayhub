@@ -217,7 +217,7 @@ def folio_detail(b: Booking, user) -> dict:
     d.update({
         "guest": {"full_name": g.full_name, "mobile": g.mobile, "email": g.email, "address": g.address,
                   "city": g.city, "designation": g.designation},
-        "account": b.account_id, "guest_category_name": b.guest_category.name, "rate_type": b.rate_type,
+        "account": b.account_id, "pay_at_desk": b.pay_at_desk, "guest_category_name": b.guest_category.name, "rate_type": b.rate_type,
         "adults": b.adults, "children": b.children, "booking_total": b.total_amount,
         "credit_limit": b.account.credit_limit if b.account_id else None,
         "account_outstanding": S.account_outstanding(b.account) if b.account_id else None,

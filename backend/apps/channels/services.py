@@ -26,6 +26,8 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.bookings import services as BS
+from apps.bookings.guests import block_of, block_text
+from apps.bookings.guests import find as find_guest
 from apps.bookings.models import Booking, BookingRoom, Guest
 from apps.finance.models import PaymentMode
 from apps.guests.models import GuestCategory
@@ -422,7 +424,7 @@ def _guest(msg, user) -> Guest:
     if not name:
         raise Unreadable("The site sent no guest name.")
     phone = "".join(c for c in str(g.get("phone") or "") if c.isdigit() or c == "+")[:15]
-    known = Guest.objects.filter(mobile=phone, full_name__iexact=name).first() if len(phone) >= 8 else None
+    known = find_guest(phone, name)
     if known:
         return known
     return Guest.objects.create(full_name=name, mobile=phone, email=str(g.get("email") or "")[:254],
@@ -452,8 +454,9 @@ def _new(listing, msg, ref, user, notes) -> Booking:
     category = GuestCategory.objects.filter(code="PUBLIC").first() or \
         GuestCategory.objects.filter(tariff_basis="public").first()
     guest = _guest(msg, user)
-    if guest.is_blocked:
-        notes.append("This guest is on the block list. Ask head office.")
+    blocked = block_of(guest)
+    if blocked:  # the site has already confirmed it to the guest, so it is flagged and not held back
+        notes.append(f"This guest is on the block list ({block_text(blocked)}). Ask head office.")
     _check_rooms(listing.property, stay, notes)
     b = Booking(property=listing.property, guest=guest, guest_category=category, source=listing.channel,
                 rate_type="public", ota_ref=ref, from_channel=True, status=ST.CONFIRMED,

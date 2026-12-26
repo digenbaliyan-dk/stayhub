@@ -244,7 +244,7 @@ class Command(BaseCommand):
                                   ("DEPT-DM-NTL", "District Administration, Nainital", "G-B")]:
             upsert(Account, {"code": code}, name=name, type=govt, govt_grade=GovtGrade.objects.get(code=grade),
                    payment_terms_days=30)
-        codes(GuestBlockReason, [("NONPAY", "Non-payment"), ("MISCONDUCT", "Misconduct"), ("FRAUD", "Fraud")])
+        codes(GuestBlockReason, D.BLOCK_REASONS)
 
     # 6 ---------------------------------------------------------------
     def tariffs(self):
@@ -311,12 +311,15 @@ class Command(BaseCommand):
                            ("OTA", "Through OTA")])
         upsert(PaymentGateway, {"code": "CENTRAL"}, name="Central gateway (head office)", provider="razorpay",
                mode="central", key_reference="PAYMENT_GATEWAY_KEY")
-        for code, head in heads.items():
-            upsert(LedgerMapping, {"charge_head": head, "payment_mode": None}, tally_ledger=f"{head.name} Income",
-                   state_head_code="")
+        # Ledger names are kept once made: Accounts matches them to the names in Tally.
+        for head in heads.values():
+            LedgerMapping.objects.get_or_create(charge_head=head, defaults={
+                "tally_ledger": f"{head.name} Income", "tally_group": "Sales Accounts"})
+        groups = {"CASH": "Cash-in-Hand", "OTA": "Sundry Debtors", "BILLTO": "Sundry Debtors"}
         for code, mode in modes.items():
-            upsert(LedgerMapping, {"charge_head": None, "payment_mode": mode}, tally_ledger=f"{mode.name} Account",
-                   state_head_code="")
+            LedgerMapping.objects.get_or_create(payment_mode=mode, defaults={
+                "tally_ledger": f"{mode.name} Account", "tally_group": groups.get(code, "Bank Accounts"),
+                "per_property": code == "CASH"})
         # GST rule 46: an invoice number has at most 16 characters, unique in the financial year.
         # INV/SUKHAT/00001 = tax invoice, RCP receipt, CRN credit note, RFV refund voucher.
         for prop in self.props:
@@ -359,6 +362,9 @@ class Command(BaseCommand):
         for key, value, desc in D.NIGHT_AUDIT_SETTINGS:  # kept if the Super admin has changed them
             GeneralSetting.objects.get_or_create(key=key, defaults={"value": value, "value_type": "time",
                                                                     "description": desc})
+        GeneralSetting.objects.get_or_create(key="guest_vip_spend", defaults={
+            "value": "40000", "value_type": "int",
+            "description": "Guests who spent this much (Rs) are listed with the VIPs. 0 = only those marked VIP"})
         for kind in ["sms", "whatsapp", "email", "tally", "state_accounts", "channel_manager"]:
             IntegrationSetting.objects.get_or_create(kind=kind, defaults={"is_active": False})
         for code, name, typ in [("INV-EN", "Tax invoice", "invoice"), ("RCP-EN", "Receipt", "receipt"),

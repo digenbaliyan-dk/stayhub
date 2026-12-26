@@ -1,5 +1,7 @@
 /** Shapes returned by /api/bookings/ and /api/approvals/, and small display helpers. */
 
+import type { FormCSummary } from "./guests";
+
 export type Status = "PENDING" | "CONFIRMED" | "CHECKED_IN" | "CHECKED_OUT" | "CANCELLED" | "REJECTED" | "NO_SHOW";
 
 export type BookingRow = {
@@ -22,7 +24,14 @@ export type BookingRow = {
   children: number;
   rooms_count: number;
   total_amount: number | string;
+  account: number | null;
+  account_name: string;
+  pay_at_desk: boolean;
+  requisition_ref: string;
+  purpose: string;
 };
+
+export type Member = { name: string; designation?: string };
 
 export type Approval = {
   id: number;
@@ -61,15 +70,15 @@ export type Line = {
 };
 
 export type BookingDetail = BookingRow & {
-  guest: { id: number; full_name: string; mobile: string; email: string; id_proof_type: number | null; id_proof_type_name: string; id_proof_no: string; address: string; city: string; designation: string };
-  account_name: string;
+  form_c: FormCSummary;
+  guest: { id: number; full_name: string; mobile: string; email: string; id_proof_type: number | null; id_proof_type_name: string; id_proof_no: string; address: string; city: string; designation: string; is_vip: boolean; staff_note: string; blocked: string };
+  members: Member[];
+  has_letter: boolean;
   govt_grade_name: string;
-  requisition_ref: string;
   ota_ref: string;
   from_channel: boolean;
   commission_amount: number | string | null;
   channel_notes: string[];
-  purpose: string;
   special_requests: string;
   meal_plan: number | null;
   meal_plan_name: string;
@@ -92,7 +101,7 @@ export type BookingDetail = BookingRow & {
   lines: Line[];
   approvals: Approval[];
   payments: { id: number; kind: string; kind_name: string; receipt_no: string; amount: number; mode_name: string; reference: string; created_at: string; received_by_name: string }[];
-  actions: ("modify" | "cancel" | "check_in" | "check_out" | "no_show" | "pay")[];
+  actions: ("modify" | "cancel" | "check_in" | "check_out" | "no_show" | "pay" | "members")[];
 };
 
 type Opt = { id: number; code: string; name: string };
@@ -102,7 +111,7 @@ export type Options = {
   sources: (Opt & { channel_type: string })[];
   meal_plans: (Opt & { price_per_person: number })[];
   discount_types: (Opt & { is_percent: boolean; value: number; max_percent: number; needs_approval: boolean })[];
-  accounts: (Opt & { govt_grade_id: number | null })[];
+  accounts: (Opt & { type_code: string; govt_grade_id: number | null; discount_percent: number | string })[];
   govt_grades: (Opt & { max_nights: number; max_rooms: number; rate_type: string })[];
   id_proof_types: Opt[];
   payment_modes: (Opt & { needs_reference: boolean })[];

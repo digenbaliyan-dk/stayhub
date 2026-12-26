@@ -19,7 +19,7 @@ from django.core.management.base import BaseCommand
 from django.db import models, transaction
 from django.utils import timezone
 
-from apps.bookings.models import ApprovalRequest, Booking, BookingRoom, GovtQuota, Guest, Payment
+from apps.bookings.models import ApprovalRequest, Booking, BookingRoom, GovtQuota, Guest, Payment, mobile_key
 from apps.bookings.services import availability
 from apps.channels.models import BookingSource
 from apps.finance.models import PaymentMode
@@ -77,11 +77,14 @@ class Command(BaseCommand):
         today = timezone.localdate()
         start, end = today - timedelta(days=o["past_days"]), today + timedelta(days=o["future_days"])
 
-        guests = Guest.objects.bulk_create([
+        guests = [
             Guest(full_name=f"{rnd.choice(FIRST)} {rnd.choice(LAST)}", mobile=f"9{rnd.randrange(10**8, 10**9)}",
                   city=rnd.choice(CITIES), id_proof_no=f"XXXX-XXXX-{rnd.randrange(1000, 9999)}")
-            for _ in range(400)
-        ])
+            for _ in range(9000)
+        ]
+        for g in guests:
+            g.mobile_key = mobile_key(g.mobile)  # bulk_create does not call save()
+        Guest.objects.bulk_create(guests, batch_size=500)
         cats = {c.code: c for c in GuestCategory.objects.all()}
         public, govt = cats["PUBLIC"], cats["GOVT_DUTY"]
         sources = list(BookingSource.objects.filter(is_active=True))
@@ -139,8 +142,10 @@ class Command(BaseCommand):
                         if src.channel_type == "ota":
                             ota_n += 1
                             ota_ref = f"{src.code[:3]}{700000 + ota_n}"
+                        # A few guests come often, most come once or twice.
+                        guest = guests[int(len(guests) * rnd.random() ** 1.5)]
                         b = Booking(
-                            property=prop, guest=rnd.choice(guests), guest_category=gc, rate_type=gc.tariff_basis,
+                            property=prop, guest=guest, guest_category=gc, rate_type=gc.tariff_basis,
                             source=src, check_in=ci, check_out=co, adults=min(qty * 2, qty * cat.max_occupancy),
                             room_amount=room_amount, tax_amount=tax, total_amount=room_amount + tax, status=status,
                             account=rnd.choice(accounts) if is_govt and accounts else None,

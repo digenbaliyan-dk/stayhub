@@ -51,7 +51,7 @@ async function refreshAccess(): Promise<boolean> {
 export async function api<T = unknown>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
-  if (init.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (tokens.access) headers.set("Authorization", `Bearer ${tokens.access}`);
   let r: Response;
   try {
@@ -71,6 +71,14 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}, ret
   return r.json() as Promise<T>;
 }
 
+/** A picture that needs the login, as an address for <img>. The caller frees it with URL.revokeObjectURL. */
+export async function pictureUrl(path: string, retry = true): Promise<string> {
+  const r = await fetch(`${API_URL}${path}`, { headers: tokens.access ? { Authorization: `Bearer ${tokens.access}` } : {} });
+  if (r.status === 401 && retry && (await refreshAccess())) return pictureUrl(path, false);
+  if (!r.ok) throw new Error(r.statusText || `Error ${r.status}`);
+  return URL.createObjectURL(await r.blob());
+}
+
 /** Open a PDF from the API (invoice, receipt) in a new browser tab, to view, print or save. */
 export async function openPdf(path: string, retry = true): Promise<string | null> {
   const win = window.open("", "_blank");
@@ -88,6 +96,36 @@ export async function openPdf(path: string, retry = true): Promise<string | null
   } catch (e) {
     win?.close();
     return e instanceof Error ? e.message : String(e);
+  }
+}
+
+/** Download a file from the API. A `body` makes it a POST. Returns the error message (or null when it worked). */
+export async function download(path: string, body?: unknown, retry = true): Promise<string | null> {
+  const headers: Record<string, string> = tokens.access ? { Authorization: `Bearer ${tokens.access}` } : {};
+  if (body) headers["Content-Type"] = "application/json";
+  try {
+    const r = await fetch(`${API_URL}${path}`, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined });
+    if (r.status === 401 && retry && (await refreshAccess())) return download(path, body, false);
+    if (!r.ok) {
+      const text = await r.text();
+      try {
+        const d = JSON.parse(text);
+        return d.detail || text;
+      } catch {
+        return r.statusText || `Error ${r.status}`;
+      }
+    }
+    const url = URL.createObjectURL(await r.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? "stayhub-file";
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return null;
+  } catch {
+    return `Cannot reach the StayHub server at ${API_URL}. Is the backend running?`;
   }
 }
 
