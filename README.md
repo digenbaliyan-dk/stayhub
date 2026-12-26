@@ -86,14 +86,14 @@ Both should print a version number.
 ### 3. Start StayHub (every time)
 
 1. Double-click **`scripts\start-backend.bat`**. A black window opens and shows `Starting development server at http://127.0.0.1:8000/`. **Keep it open.**
-2. Double-click **`scripts\start-frontend.bat`**. A second window opens, and after a few seconds your browser opens <http://localhost:3000>. **Keep it open too.**
+2. Double-click **`scripts\start-frontend.bat`**. A second window opens. It installs anything the dashboard is missing (a few minutes the first time, with internet), then your browser opens <http://localhost:3000>. **Keep it open too.**
 3. Sign in with one of the demo accounts below.
 
 To stop StayHub, close the two black windows.
 
 ### Updating from an earlier ZIP
 
-Unzip the new ZIP over the old folder (keep `backend\db.sqlite3`, `backend\private_files` and `backend\.venv`), then start StayHub as usual. `start-backend.bat` installs any new Python package and updates the database by itself. Then run `npm install` once in the `frontend` folder (or run `setup-windows.bat` again, which does both). Everyone signs in once more after the update that brings the Super admin screen.
+Unzip the new ZIP over the old folder (keep `backend\db.sqlite3`, `backend\private_files` and `backend\.venv`), then start StayHub as usual. `start-backend.bat` installs any new Python package and updates the database by itself. `start-frontend.bat` does the same for the dashboard, so there is nothing to install by hand. Everyone signs in once more after the update that brings the Super admin screen.
 
 ### Demo accounts
 
@@ -680,6 +680,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 | Problem | Fix |
 |---|---|
 | `'python' is not recognized` | Reinstall Python and tick "Add python.exe to PATH". Then open a new Command Prompt. |
+| `'next' is not recognized` | The dashboard's packages are not installed in this folder. Use the newest `start-frontend.bat`, which installs them, or run `npm install` in the `frontend` folder. |
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
 | "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
