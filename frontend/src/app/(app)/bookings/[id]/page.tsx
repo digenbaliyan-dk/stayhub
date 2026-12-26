@@ -1,25 +1,29 @@
 "use client";
 
-import { ArrowLeft, CalendarRange, IndianRupee, ReceiptText, LogIn, LogOut, UserX, XCircle } from "lucide-react";
+import { ArrowLeft, CalendarRange, FileText, IndianRupee, Pencil, ReceiptText, LogIn, LogOut, UserX, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { ApprovalBox } from "@/components/approval-box";
+import { BookingFeedbackCard } from "@/components/feedback/booking-card";
+import { FormCCard } from "@/components/guests/form-c";
+import { PHOTO_TYPES, sendPhoto } from "@/components/guests/photos";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { ErrorNote, Field } from "@/components/ui/field";
-import { Input, Select } from "@/components/ui/input";
+import { Input, Select, Textarea } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
-import { api } from "@/lib/api";
+import { api, openPdf } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { type BookingDetail, type Options, RATE_LABEL, STATUS_TONE, fmtDate, fmtDateTime } from "@/lib/bookings";
+import { membersFrom, membersText } from "@/lib/corporate";
 import { useApi } from "@/lib/useApi";
 import { inr } from "@/lib/utils";
 
-type Dialog = null | "modify" | "cancel" | "check_in" | "check_out" | "pay" | "no_show";
+type Dialog = null | "modify" | "cancel" | "check_in" | "check_out" | "pay" | "no_show" | "members";
 
 async function post<T>(path: string, body: unknown, method = "POST"): Promise<[T | null, string | null]> {
   try {
@@ -34,6 +38,7 @@ export default function BookingPage() {
   const b = useApi<BookingDetail>(`/api/bookings/${id}/`);
   const opts = useApi<Options>("/api/bookings/options/");
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
   const { me } = useAuth();
   const d = b.data;
   const close = () => setDialog(null);
@@ -57,6 +62,7 @@ export default function BookingPage() {
           {(d.status === "CHECKED_IN" || d.status === "CHECKED_OUT" || d.status === "CONFIRMED") && me?.menu.some((m) => m.code === "FRONTDESK") && (
             <Link href={`/front-desk/${d.id}`}><Button variant="outline"><ReceiptText className="h-4 w-4" /> Folio & bill</Button></Link>
           )}
+          {d.has_letter && <Button variant="outline" onClick={async () => setPdfError(await openPdf(`/api/bookings/${d.id}/letter/`))}><FileText className="h-4 w-4" /> Allotment letter</Button>}
           {can("check_in") && <Button onClick={() => setDialog("check_in")}><LogIn className="h-4 w-4" /> Check in</Button>}
           {can("check_out") && <Button onClick={() => setDialog("check_out")}><LogOut className="h-4 w-4" /> Check out</Button>}
           {can("pay") && <Button variant="outline" onClick={() => setDialog("pay")}><IndianRupee className="h-4 w-4" /> Payment</Button>}
@@ -66,6 +72,7 @@ export default function BookingPage() {
         </div>
       </PageTitle>
 
+      {pdfError && <div className="mb-4"><ErrorNote error={pdfError} /></div>}
       {d.channel_notes.map((n) => <p key={n} className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700"><b>{d.source_name}:</b> {n}</p>)}
 
       {d.approvals.some((a) => a.status === "PENDING") && (
@@ -87,7 +94,7 @@ export default function BookingPage() {
               <Item k="Guests" v={`${d.adults} adult${d.adults > 1 ? "s" : ""}${d.children ? `, ${d.children} children` : ""}`} />
               <Item k="Booked through" v={d.source_name + (d.ota_ref ? ` (${d.ota_ref})` : "")} />
               <Item k="Meals" v={d.meal_plan_name} />
-              <Item k="Bill to" v={d.account_name || "Guest pays"} />
+              <Item k="Bill to" v={d.account_name ? d.account_name + (d.pay_at_desk ? " (paid at the guest house)" : "") : "Guest pays"} />
               {d.govt_grade_name && <Item k="Govt grade" v={d.govt_grade_name} />}
               {d.requisition_ref && <Item k="Requisition no." v={d.requisition_ref} />}
               {d.purpose && <Item k="Purpose" v={d.purpose} />}
@@ -139,15 +146,30 @@ export default function BookingPage() {
             </CardBody>
           </Card>
           <Card>
-            <CardHeader title="Guest" />
+            <CardHeader title="Guest" action={me?.menu.some((m) => m.code === "GUESTS") && <Link href={`/guests/${d.guest.id}`} className="text-sm font-semibold text-acc">Profile</Link>} />
             <CardBody className="space-y-1 text-sm">
-              <p className="font-semibold text-ink">{d.guest.full_name}</p>
+              <p className="font-semibold text-ink">{d.guest.full_name}{d.guest.is_vip && <Badge tone="amber" className="ml-2">VIP</Badge>}{d.guest.blocked && <Badge tone="red" className="ml-2">Blocked</Badge>}</p>
+              {d.guest.blocked && <p className="text-bad">{d.guest.blocked}</p>}
+              {d.guest.staff_note && <p className="whitespace-pre-line rounded-xl bg-bg px-3 py-2 text-ink">{d.guest.staff_note}</p>}
               <p className="text-mute">{d.guest.mobile}{d.guest.email && ` · ${d.guest.email}`}</p>
               {d.guest.designation && <p className="text-mute">{d.guest.designation}</p>}
               {d.guest.city && <p className="text-mute">{d.guest.city}</p>}
               <p className="text-mute">ID: {d.guest.id_proof_no ? `${d.guest.id_proof_type_name} ${d.guest.id_proof_no}` : "not given yet"}</p>
             </CardBody>
           </Card>
+          {d.status === "CHECKED_OUT" && me?.menu.some((m) => m.code === "FEEDBACK" || m.code === "FRONTDESK") && <BookingFeedbackCard booking={d.id} />}
+          {d.form_c && <FormCCard key={d.id} d={d} onDone={b.reload} />}
+          {(d.members.length > 0 || can("members")) && (
+            <Card>
+              <CardHeader title="Others in the group" subtitle={d.members.length ? `${d.members.length + 1} people with the leader` : "No names yet"} />
+              <CardBody className="text-sm">
+                <ol className="space-y-1">
+                  {d.members.map((m, i) => <li key={i}>{m.name}{m.designation && <span className="text-mute">, {m.designation}</span>}</li>)}
+                </ol>
+                {can("members") && <Button size="sm" variant="outline" className={d.members.length ? "mt-3" : ""} onClick={() => setDialog("members")}><Pencil className="h-3.5 w-3.5" /> {d.members.length ? "Change names" : "Add names"}</Button>}
+              </CardBody>
+            </Card>
+          )}
           {(d.payments.length > 0 || d.approvals.some((a) => a.status !== "PENDING")) && (
             <Card>
               <CardHeader title="History" />
@@ -176,6 +198,7 @@ export default function BookingPage() {
           {dialog === "cancel" && <CancelDialog d={d} o={opts.data} onClose={close} onDone={done} />}
           {dialog === "check_in" && <CheckInDialog d={d} o={opts.data} onClose={close} onDone={done} />}
           {(dialog === "check_out" || dialog === "pay") && <PayDialog d={d} o={opts.data} checkout={dialog === "check_out"} onClose={close} onDone={done} />}
+          {dialog === "members" && <MembersDialog d={d} onClose={close} onDone={done} />}
           {dialog === "no_show" && <NoShowDialog d={d} onClose={close} onDone={done} />}
         </>
       )}
@@ -205,7 +228,7 @@ function ModifyDialog({ d, onClose, onDone }: DialogProps) {
   async function save() {
     const [, err] = await post(`/api/bookings/${d.id}/`, {
       check_in: f.check_in, check_out: f.check_out, adults: f.adults, children: f.children,
-      special_requests: f.special_requests, guest: { mobile: f.mobile, email: f.email },
+      special_requests: f.special_requests, guest: { email: f.email, ...(f.mobile !== d.guest.mobile && { mobile: f.mobile }) }, // a booking site may send no mobile
     }, "PATCH");
     if (err) setError(err);
     else onDone();
@@ -270,17 +293,32 @@ function CheckInDialog({ d, o, onClose, onDone }: DialogProps) {
   const [idType, setIdType] = useState(d.guest.id_proof_type ? String(d.guest.id_proof_type) : "");
   const [idNo, setIdNo] = useState(d.guest.id_proof_no);
   const [pick, setPick] = useState<Record<number, string>>({});
+  const [photo, setPhoto] = useState<File | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   async function save() {
+    setBusy(true);
     const [, err] = await post(`/api/bookings/${d.id}/check_in/`, { id_proof_type: Number(idType) || null, id_proof_no: idNo, assignments: pick });
+    // The guest is in before the photo is sent, so a bad photo or a slow line never holds up a check-in.
+    const bad = !err && photo ? await sendPhoto(d.guest.id, photo) : null;
+    setBusy(false);
     if (err) setError(err);
+    else if (bad) setPhotoError(bad);
     else onDone();
+  }
+  if (photoError) {
+    return (
+      <Modal title="Checked in, but the photo was not saved" subtitle="You can add it later on the guest's profile." onClose={onDone} footer={<Button onClick={onDone}>Close</Button>}>
+        <ErrorNote error={photoError} />
+      </Modal>
+    );
   }
   // Housekeeping must have cleaned the room: dirty, occupied, out of order and blocked rooms are not offered.
   const usable = (rooms.data ?? []).filter((r) => r.is_active && !["Occupied", "Out of order", "Blocked", "Vacant dirty"].includes(r.status_name ?? ""));
   return (
     <Modal title="Check in" subtitle="Leave a room on Auto and the first inspected (or else clean) room of that type is given. Dirty rooms are not offered." onClose={onClose}
-      footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={save}><LogIn className="h-4 w-4" /> Check in</Button></>}>
+      footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button disabled={busy} onClick={save}><LogIn className="h-4 w-4" /> Check in</Button></>}>
       <div className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="ID proof">
@@ -290,7 +328,16 @@ function CheckInDialog({ d, o, onClose, onDone }: DialogProps) {
             </Select>
           </Field>
           <Field label="ID number"><Input value={idNo} onChange={(e) => setIdNo(e.target.value)} /></Field>
+          {d.form_c && (
+            <Field label="Photo of the ID (optional)" className="sm:col-span-2" hint="For Aadhaar, use a copy with the first 8 digits hidden.">
+              <Input type="file" accept={PHOTO_TYPES} className="py-1.5" onChange={(e) => setPhoto(e.target.files?.[0] ?? null)} />
+            </Field>
+          )}
         </div>
+        {(d.guest.blocked || d.guest.is_vip || d.guest.staff_note) && (
+          <p className="whitespace-pre-line rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800">{[d.guest.is_vip && "VIP guest.", d.guest.blocked && `On the block list: ${d.guest.blocked}.`, d.guest.staff_note].filter(Boolean).join(" ")}</p>
+        )}
+        {d.form_c?.foreign && !d.form_c.forms.length && <p className="rounded-xl bg-blue-50 px-3 py-2 text-sm text-blue-800">Foreign guest: you can fill Form C on this booking after check-in. It does not hold up the check-in.</p>}
         {d.lines.map((l, i) => (
           <Field key={l.id} label={`Room ${i + 1}: ${l.room_category_name}`}>
             <Select className="w-full" value={pick[l.id] ?? ""} onChange={(e) => setPick({ ...pick, [l.id]: e.target.value })}>
@@ -321,7 +368,7 @@ function PayDialog({ d, o, checkout, onClose, onDone }: DialogProps & { checkout
   }
   return (
     <Modal title={checkout ? "Check out" : "Record payment"} onClose={onClose}
-      subtitle={`Balance ${inr(due)}${checkout && d.account_name ? `. Anything unpaid is billed to ${d.account_name}.` : ""}`}
+      subtitle={`Balance ${inr(due)}${checkout && d.account_name && !d.pay_at_desk ? `. Anything unpaid is billed to ${d.account_name}.` : ""}`}
       footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button disabled={!checkout && (!Number(amount) || !mode)} onClick={save}>{checkout ? "Check out" : "Save payment"}</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Amount (₹)"><Input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
@@ -333,6 +380,23 @@ function PayDialog({ d, o, checkout, onClose, onDone }: DialogProps & { checkout
         </Field>
         <Field label="Reference" className="sm:col-span-2"><Input value={reference} onChange={(e) => setReference(e.target.value)} placeholder="UPI / card / cheque no." /></Field>
       </div>
+      <div className="mt-4"><ErrorNote error={error} /></div>
+    </Modal>
+  );
+}
+
+function MembersDialog({ d, onClose, onDone }: Omit<DialogProps, "o">) {
+  const [text, setText] = useState(membersText(d.members));
+  const [error, setError] = useState<string | null>(null);
+  async function save() {
+    const [, err] = await post(`/api/bookings/${d.id}/members/`, { members: membersFrom(text) });
+    if (err) setError(err);
+    else onDone();
+  }
+  return (
+    <Modal title="Others in the group" subtitle={`${d.guest.full_name} is the leader. The booking is for ${d.adults + d.children} people.`} onClose={onClose}
+      footer={<><Button variant="outline" onClick={onClose}>Close</Button><Button onClick={save}>Save names</Button></>}>
+      <Field label="One person per line" hint="Name, then a comma and the designation if there is one."><Textarea className="min-h-40" value={text} onChange={(e) => setText(e.target.value)} /></Field>
       <div className="mt-4"><ErrorNote error={error} /></div>
     </Modal>
   );

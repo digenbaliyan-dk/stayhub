@@ -18,11 +18,13 @@ made them govt-rate eligible, or a discount above their role's limit
 from __future__ import annotations
 
 import builtins
+import uuid
 
 from datetime import date
 from decimal import Decimal
 
 from django.conf import settings
+from django.core.files.storage import storages
 from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
@@ -30,11 +32,21 @@ from django.utils import timezone
 from apps.core.models import ActiveModel, AuditModel, Level
 
 
+def mobile_key(mobile: str) -> str:
+    """The last 10 digits, so "+91 98765 43210" and "9876543210" are the same number. Empty if too short to tell."""
+    digits = "".join(c for c in mobile or "" if c in "0123456789")
+    return digits[-10:] if len(digits) >= 8 else ""
+
+
 class Guest(AuditModel):
-    """A guest profile, shared by every guest house. Found again by mobile number."""
+    """
+    A guest profile, shared by every guest house. Found again by mobile number and name (a family may
+    share one number). Notes, VIP and the block list count everywhere; stays are shown by the usual scope.
+    """
 
     full_name = models.CharField(max_length=150)
     mobile = models.CharField(max_length=15, db_index=True)
+    mobile_key = models.CharField(max_length=10, blank=True, default="", editable=False, db_index=True)
     email = models.EmailField(blank=True)
     id_proof_type = models.ForeignKey("geography.IdProofType", null=True, blank=True, on_delete=models.PROTECT)
     id_proof_no = models.CharField("ID proof number", max_length=40, blank=True)
@@ -42,8 +54,17 @@ class Guest(AuditModel):
     city = models.CharField(max_length=80, blank=True)
     nationality = models.ForeignKey("geography.Nationality", null=True, blank=True, on_delete=models.PROTECT)
     designation = models.CharField(max_length=120, blank=True, help_text="For govt guests, e.g. Deputy Secretary")
+    is_vip = models.BooleanField("VIP", default=False)
+    staff_note = models.TextField(blank=True, help_text="For staff, e.g. prefers the ground floor.")
+    # The block list: a new booking for a blocked guest waits for head office (see guests.py).
     is_blocked = models.BooleanField(default=False)
+    block_reason = models.ForeignKey("guests.GuestBlockReason", null=True, blank=True, on_delete=models.PROTECT)
+    block_note = models.CharField(max_length=200, blank=True)
+    blocked_at = models.DateTimeField(null=True, blank=True)
+    blocked_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
 
+    EDIT_LEVEL = Level.DESK
     MODULE = "GUESTS"
 
     class Meta:
@@ -51,6 +72,68 @@ class Guest(AuditModel):
 
     def __str__(self):
         return f"{self.full_name} ({self.mobile})"
+
+    def save(self, *args, **kwargs):
+        self.mobile_key = mobile_key(self.mobile)
+        fields = kwargs.get("update_fields")
+        if fields is not None and "mobile" in fields:
+            kwargs["update_fields"] = {*fields, "mobile_key"}
+        super().save(*args, **kwargs)
+
+
+class GuestLog(models.Model):
+    """Who blocked, unblocked or marked a guest, and what they changed. Never edited."""
+
+    class Action(models.TextChoices):
+        BLOCK = "BLOCK", "Blocked"
+        UNBLOCK = "UNBLOCK", "Taken off the block list"
+        VIP = "VIP", "Marked as VIP"
+        NOT_VIP = "NOT_VIP", "VIP mark removed"
+        NOTE = "NOTE", "Note for staff changed"
+        DETAILS = "DETAILS", "Details changed"
+        PHOTO = "PHOTO", "ID photo"
+        FORM_C = "FORM_C", "Form C"
+
+    guest = models.ForeignKey(Guest, on_delete=models.CASCADE, related_name="log")
+    action = models.CharField(max_length=8, choices=Action.choices)
+    text = models.CharField(max_length=300, blank=True)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+    at = models.DateTimeField(auto_now_add=True)
+
+    MODULE = "GUESTS"
+
+    class Meta:
+        ordering = ["-at", "-id"]
+
+    def __str__(self):
+        return f"{self.get_action_display()}: {self.guest}"
+
+
+def private_files():
+    """Files that are never on a public address (settings.STORAGES["private"])."""
+    return storages["private"]
+
+
+def id_photo_path(photo, filename) -> str:
+    return f"id-photos/{uuid.uuid4().hex}.jpg"
+
+
+class GuestIdPhoto(models.Model):
+    """A photo of the guest's ID proof. Optional. Seen only through the API, by those who may edit the guest."""
+
+    guest = models.ForeignKey(Guest, on_delete=models.CASCADE, related_name="id_photos")
+    image = models.FileField(storage=private_files, upload_to=id_photo_path)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL, related_name="+")
+
+    MODULE = "GUESTS"
+    MOST = 4  # per guest: front and back of two proofs
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"ID photo of {self.guest}"
 
 
 class Booking(AuditModel):
@@ -77,6 +160,9 @@ class Booking(AuditModel):
     source = models.ForeignKey("sales_channels.BookingSource", on_delete=models.PROTECT)
     account = models.ForeignKey("guests.Account", null=True, blank=True, on_delete=models.PROTECT,
                                 help_text="Department or company to bill, if any.")
+    pay_at_desk = models.BooleanField("Pay at the guest house", default=False,
+                                      help_text="The bill is in the account's name but is paid at check-out, "
+                                                "so it does not use the account's credit.")
     govt_grade = models.ForeignKey("guests.GovtGrade", null=True, blank=True, on_delete=models.PROTECT)
     requisition_ref = models.CharField("Requisition / letter no.", max_length=80, blank=True)
     ota_ref = models.CharField("OTA booking reference", max_length=60, blank=True)
@@ -196,8 +282,22 @@ class BookingRoom(models.Model):
         return Decimal(self.night_rates.get(night.isoformat(), self.rate))
 
 
+class GroupMember(models.Model):
+    """One more person in a group or official booking. The leader is the booking's guest."""
+
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name="members")
+    name = models.CharField(max_length=150)
+    designation = models.CharField(max_length=120, blank=True)
+
+    class Meta:
+        ordering = ["id"]
+
+    def __str__(self):
+        return f"{self.name}, {self.designation}" if self.designation else self.name
+
+
 class ApprovalRequest(models.Model):
-    """Something in a booking that needs a higher authority: govt rate, discount or refund."""
+    """Something in a booking that needs a higher authority: govt rate, discount, credit, blocked guest or refund."""
 
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending"
@@ -329,3 +429,63 @@ def _overlap(a, b) -> bool:
     lo = max(a.valid_from or date.min, b.valid_from or date.min)
     hi = min(a.valid_to or date.max, b.valid_to or date.max)
     return lo <= hi
+
+
+class FormC(AuditModel):
+    """
+    Particulars of one foreign guest of a booking, for the report to the FRRO within 24 hours. The
+    Immigration and Foreigners Rules 2025 call it Form III; hotels still say Form C. Optional here: a
+    missing form never stops a booking, check-in or check-out. StayHub does not send it: staff enter it
+    on the FRRO website and note that here.
+    """
+
+    class Sex(models.TextChoices):
+        MALE = "M", "Male"
+        FEMALE = "F", "Female"
+        OTHER = "O", "Other"
+
+    booking = models.ForeignKey(Booking, on_delete=models.PROTECT, related_name="form_cs")
+    full_name = models.CharField("Name as in the passport", max_length=150)
+    sex = models.CharField(max_length=1, blank=True, choices=Sex.choices)
+    date_of_birth = models.DateField(null=True, blank=True)
+    nationality = models.CharField(max_length=80, blank=True)
+    home_address = models.CharField("Address in home country", max_length=300, blank=True)
+    phone_india = models.CharField("Phone in India", max_length=20, blank=True)
+    email = models.EmailField(blank=True)
+
+    passport_no = models.CharField("Passport number", max_length=30, blank=True)
+    passport_place = models.CharField("Passport issued at", max_length=80, blank=True)
+    passport_issued = models.DateField("Passport issued on", null=True, blank=True)
+    passport_expires = models.DateField("Passport valid until", null=True, blank=True)
+    visa_no = models.CharField("Visa or OCI number", max_length=30, blank=True)
+    visa_type = models.CharField("Visa type", max_length=40, blank=True)
+    visa_place = models.CharField("Visa issued at", max_length=80, blank=True)
+    visa_issued = models.DateField("Visa issued on", null=True, blank=True)
+    visa_expires = models.DateField("Visa valid until", null=True, blank=True)
+
+    arrived_india = models.DateField("Date of arrival in India", null=True, blank=True)
+    arrived_from = models.CharField(max_length=120, blank=True)
+    previous_stay = models.CharField("Previous place of stay", max_length=150, blank=True)
+    purpose = models.CharField("Purpose of visit", max_length=80, blank=True)
+    next_destination = models.CharField(max_length=120, blank=True)
+    remarks = models.CharField(max_length=300, blank=True)
+
+    frro_ref = models.CharField("FRRO reference", max_length=60, blank=True)
+    sent_at = models.DateTimeField("Entered on the FRRO website", null=True, blank=True)
+    departure_sent_at = models.DateTimeField("Departure entered", null=True, blank=True)
+
+    EDIT_LEVEL = Level.DESK
+    SCOPE_PATH = "booking__property__org_unit__path"
+    MODULE = "GUESTS"
+    # What a returning guest need not be asked again.
+    KEEP = ("full_name", "sex", "date_of_birth", "nationality", "home_address", "phone_india", "email", "passport_no",
+            "passport_place", "passport_issued", "passport_expires", "visa_no", "visa_type", "visa_place",
+            "visa_issued", "visa_expires")
+
+    class Meta:
+        ordering = ["id"]
+        verbose_name = "Form C"
+        verbose_name_plural = "Form C"
+
+    def __str__(self):
+        return f"Form C: {self.full_name}"

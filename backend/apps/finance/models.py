@@ -116,13 +116,51 @@ class PaymentGateway(MasterModel):
 
 
 class LedgerMapping(ActiveModel):
+    """
+    Which ledger an amount goes to. A row is for one charge head (income), one payment mode (cash,
+    bank...) or one fixed purpose (GST, guests' advances, deposits...).
+    """
+
+    class Purpose(models.TextChoices):
+        CGST = "CGST", "CGST collected"
+        SGST = "SGST", "SGST collected"
+        GUESTS = "GUESTS", "Guests (advances and unpaid bills)"
+        DEPARTMENTS = "DEPARTMENTS", "Departments and companies (each has its own ledger)"
+        DEPOSITS = "DEPOSITS", "Security deposits held"
+        RESTAURANT = "RESTAURANT", "Restaurant bills"
+        OTHER = "OTHER", "Income with no charge head"
+
+    # Ledger and Tally group used until head office changes them.
+    DEFAULTS = {
+        "CGST": ("Output CGST", "Duties & Taxes"),
+        "SGST": ("Output SGST", "Duties & Taxes"),
+        "GUESTS": ("Guest Accounts", "Sundry Debtors"),
+        "DEPARTMENTS": ("Name of the department", "Sundry Debtors"),
+        "DEPOSITS": ("Guest Security Deposits", "Current Liabilities"),
+        "RESTAURANT": ("Restaurant Income", "Sales Accounts"),
+        "OTHER": ("Other Guest House Income", "Sales Accounts"),
+    }
+    # Tally's built-in groups a ledger here can belong to.
+    GROUPS = ["Sales Accounts", "Direct Incomes", "Indirect Incomes", "Duties & Taxes", "Sundry Debtors",
+              "Current Liabilities", "Current Assets", "Cash-in-Hand", "Bank Accounts"]
+
+    purpose = models.CharField(max_length=12, choices=Purpose.choices, blank=True)
     charge_head = models.ForeignKey(ChargeHead, null=True, blank=True, on_delete=models.CASCADE)
     payment_mode = models.ForeignKey(PaymentMode, null=True, blank=True, on_delete=models.CASCADE)
     tally_ledger = models.CharField("Tally ledger name", max_length=120)
+    tally_group = models.CharField("Tally group", max_length=60, blank=True,
+                                   choices=[(g, g) for g in GROUPS])
+    per_property = models.BooleanField("One ledger per guest house", default=False,
+                                       help_text="Adds the guest house to the name, e.g. Cash Account - Sukhatal.")
     state_head_code = models.CharField("State accounts head code", max_length=40, blank=True)
 
     EDIT_LEVEL = Level.HEAD_OFFICE
     MODULE = "ACCOUNTS"
 
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["purpose"], condition=~models.Q(purpose=""),
+                                               name="one_ledger_per_purpose")]
+
     def __str__(self):
-        return f"{self.charge_head or self.payment_mode} -> {self.tally_ledger}"
+        what = self.get_purpose_display() if self.purpose else self.charge_head or self.payment_mode
+        return f"{what} -> {self.tally_ledger}"
