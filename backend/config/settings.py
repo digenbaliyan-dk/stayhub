@@ -61,6 +61,9 @@ INSTALLED_APPS = [
     "apps.housekeeping",
     "apps.restaurant",
     "apps.nightaudit",
+    "apps.reports",
+    "apps.corporate",
+    "apps.feedback",
 ]
 
 MIDDLEWARE = [
@@ -105,6 +108,10 @@ DATABASES = {
         conn_max_age=60,
     )
 }
+if DATABASES["default"]["ENGINE"] == "django.db.backends.sqlite3":
+    # SQLite lets one person write at a time. Take the write turn when a change starts and wait for it
+    # up to 30 seconds; otherwise two people saving together get "database is locked".
+    DATABASES["default"].setdefault("OPTIONS", {}).update({"transaction_mode": "IMMEDIATE", "timeout": 30})
 
 AUTH_USER_MODEL = "users.User"
 
@@ -124,6 +131,13 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
+# Photos of ID proofs: outside MEDIA_ROOT, so that no web address leads to them. Include this folder in backups.
+PRIVATE_ROOT = Path(os.environ.get("PRIVATE_ROOT") or BASE_DIR / "private_files")
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    "private": {"BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": PRIVATE_ROOT}},
+}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -163,6 +177,7 @@ SPECTACULAR_SETTINGS = {
 }
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
+CORS_EXPOSE_HEADERS = ["Content-Disposition"]  # the dashboard reads the name of a downloaded file from it
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

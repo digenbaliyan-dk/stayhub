@@ -165,6 +165,7 @@ class PasswordPolicy(ActiveModel):
     otp_validity_minutes = models.PositiveSmallIntegerField(default=5)
 
     MODULE = "USERS"
+    ONE_ROW = True  # changed, never added to
 
     class Meta:
         verbose_name = "password and session policy"

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 
+import { GuestHint, useGuestLookup } from "@/components/guests/lookup";
 import { PageTitle } from "@/components/shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ type RoomType = { room_category: number; code: string; name: string; short_name:
 type Avail = { nights: number; rate_type: string; room_types: RoomType[] };
 type Quote = {
   room_amount: string; discount_amount: string; extra_amount: string; meal_amount: string; tax_amount: string; total_amount: string;
-  rate_type: "public" | "govt" | "free"; problems: Record<string, string>; approvals_needed: string[];
+  rate_type: "public" | "govt" | "free"; problems: Record<string, string>; approvals_needed: string[]; agreed_percent: number | null;
 };
 
 export default function NewBookingPage() {
@@ -33,7 +34,8 @@ export default function NewBookingPage() {
 
 function NewBooking() {
   const router = useRouter();
-  // The room calendar opens this page with ?property=&check_in=&check_out=&room_category= filled in.
+  // The room calendar opens this page with ?property=&check_in=&check_out=&room_category= filled in,
+  // a guest's page with ?guest=&mobile=.
   const params = useSearchParams();
   const opts = useApi<Options>("/api/bookings/options/");
   const o = opts.data;
@@ -44,10 +46,10 @@ function NewBooking() {
   const startOut = qOut && qOut > startIn ? qOut : addDays(startIn, 1);
   const [f, setF] = useState({
     property: params.get("property") ?? "", check_in: startIn, check_out: startOut, adults: 2, children: 0, guest_category: "", source: "",
-    meal_plan: "", discount_type: "", discount_percent: "", account: "", govt_grade: "", requisition_ref: "", ota_ref: "",
+    meal_plan: "", discount_type: "", discount_percent: "", account: "", govt_grade: "", requisition_ref: "", ota_ref: "", pay_at_desk: false,
     purpose: "", special_requests: "",
   });
-  const [guest, setGuest] = useState({ full_name: "", mobile: "", email: "", city: "", designation: "", id_proof_type: "", id_proof_no: "" });
+  const [guest, setGuest] = useState({ full_name: params.get("guest") ?? "", mobile: params.get("mobile") ?? "", email: "", city: "", designation: "", id_proof_type: "", id_proof_no: "" });
   const [advance, setAdvance] = useState({ amount: "", mode: "", reference: "" });
   const [rooms, setRooms] = useState<Record<number, number>>(() => {
     const c = Number(params.get("room_category"));
@@ -65,7 +67,7 @@ function NewBooking() {
   const cat = o?.guest_categories.find((g) => String(g.id) === guestCategory);
   const src = o?.sources.find((s) => String(s.id) === source);
   const isGovt = cat && cat.tariff_basis !== "public";
-  const datesOk = f.check_out > f.check_in;
+  const datesOk = !!f.check_in && f.check_out > f.check_in;
   const avail = useApi<Avail>(property && guestCategory && datesOk ? `/api/bookings/availability/?property=${property}&check_in=${f.check_in}&check_out=${f.check_out}&guest_category=${guestCategory}` : null);
 
   const roomList = Object.entries(rooms).filter(([, q]) => q > 0).map(([c, q]) => ({ room_category: Number(c), quantity: q }));
@@ -73,7 +75,7 @@ function NewBooking() {
     property: Number(property), check_in: f.check_in, check_out: f.check_out, rooms: roomList, adults: f.adults,
     children: f.children, guest_category: Number(guestCategory), meal_plan: Number(f.meal_plan) || null,
     discount_type: Number(f.discount_type) || null, discount_percent: f.discount_percent || "0",
-    govt_grade: isGovt ? Number(f.govt_grade) || null : null,
+    govt_grade: isGovt ? Number(f.govt_grade) || null : null, account: Number(f.account) || null, pay_at_desk: !!f.account && f.pay_at_desk,
   };
   const canPrice = !!stay.property && !!stay.guest_category && datesOk && stay.rooms.length > 0;
   const stayKey = canPrice ? JSON.stringify(stay) : "";
@@ -102,7 +104,7 @@ function NewBooking() {
     setSaving(true);
     setError(null);
     const body = {
-      ...stay, source: Number(source), account: Number(f.account) || null, requisition_ref: f.requisition_ref,
+      ...stay, source: Number(source), requisition_ref: f.requisition_ref,
       ota_ref: f.ota_ref, purpose: f.purpose, special_requests: f.special_requests,
       guest: { ...guest, id_proof_type: Number(guest.id_proof_type) || null },
       advance: Number(advance.amount) > 0 ? { amount: advance.amount, mode: Number(advance.mode), reference: advance.reference } : null,
@@ -116,8 +118,10 @@ function NewBooking() {
     }
   }
 
+  const known = useGuestLookup(guest.mobile);
+  const waits = [...(quote?.approvals_needed ?? []), ...(known?.blocked && !known.may_allow ? ["The guest is on the block list."] : [])];
   const problems = quote ? Object.values(quote.problems) : [];
-  const ready = !!quote && !problems.length && guest.full_name && guest.mobile && source;
+  const ready = !!quote && !problems.length && guest.full_name && guest.mobile && source && (!(Number(advance.amount) > 0) || advance.mode);
 
   return (
     <div>
@@ -201,6 +205,7 @@ function NewBooking() {
             <CardBody className="grid gap-4 sm:grid-cols-2">
               <Field label="Full name"><Input value={guest.full_name} onChange={setG("full_name")} placeholder="Name as on ID" /></Field>
               <Field label="Mobile"><Input inputMode="tel" value={guest.mobile} onChange={setG("mobile")} placeholder="98765 43210" /></Field>
+              <GuestHint found={known} name={guest.full_name} onUse={(g) => setGuest({ ...guest, full_name: g.full_name, email: g.email || guest.email, city: g.city || guest.city, designation: g.designation || guest.designation })} />
               <Field label="Email"><Input type="email" value={guest.email} onChange={setG("email")} /></Field>
               <Field label="City"><Input value={guest.city} onChange={setG("city")} /></Field>
               <Field label="ID proof" hint={cat?.needs_id ? "Needed at check-in; can be added then." : undefined}>
@@ -229,6 +234,14 @@ function NewBooking() {
                   {o?.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </Select>
               </Field>
+              {f.account && (
+                <Field label="Payment">
+                  <Select className="w-full" value={f.pay_at_desk ? "desk" : "credit"} onChange={(e) => setF({ ...f, pay_at_desk: e.target.value === "desk" })}>
+                    <option value="credit">Bill to the account, pay later</option>
+                    <option value="desk">Pay at the guest house</option>
+                  </Select>
+                </Field>
+              )}
               {isGovt && (
                 <>
                   <Field label="Govt grade" hint="Limits room type, nights and rooms.">
@@ -247,7 +260,7 @@ function NewBooking() {
               <Field label="Advance received (₹)"><Input type="number" min={0} value={advance.amount} onChange={(e) => setAdvance({ ...advance, amount: e.target.value })} /></Field>
               {Number(advance.amount) > 0 && (
                 <>
-                  <Field label="Paid by">
+                  <Field label="Paid by" hint={advance.mode ? undefined : "Needed when an advance is taken."}>
                     <Select className="w-full" value={advance.mode} onChange={(e) => setAdvance({ ...advance, mode: e.target.value })}>
                       <option value="">Choose</option>
                       {o?.payment_modes.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
@@ -267,7 +280,7 @@ function NewBooking() {
               {quote && (
                 <>
                   <Row label="Rooms" value={quote.room_amount} />
-                  {Number(quote.discount_amount) > 0 && <Row label="Discount" value={`-${quote.discount_amount}`} />}
+                  {Number(quote.discount_amount) > 0 && <Row label={quote.agreed_percent ? `Agreed discount ${Number(quote.agreed_percent)}%` : "Discount"} value={`-${quote.discount_amount}`} />}
                   {Number(quote.extra_amount) > 0 && <Row label="Extra adults" value={quote.extra_amount} />}
                   {Number(quote.meal_amount) > 0 && <Row label="Meals" value={quote.meal_amount} />}
                   <Row label="GST" value={quote.tax_amount} />
@@ -277,10 +290,10 @@ function NewBooking() {
                   {problems.map((p) => (
                     <p key={p} className="flex gap-2 rounded-xl bg-red-50 px-3 py-2 text-red-700"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />{p}</p>
                   ))}
-                  {quote.approvals_needed.length > 0 ? (
+                  {waits.length > 0 ? (
                     <div className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">
                       <p className="font-semibold">Will wait for approval</p>
-                      <ul className="mt-1 list-disc pl-4 text-xs">{quote.approvals_needed.map((a) => <li key={a}>{a}</li>)}</ul>
+                      <ul className="mt-1 list-disc pl-4 text-xs">{waits.map((a) => <li key={a}>{a}</li>)}</ul>
                       <p className="mt-1 text-xs">The rooms are held meanwhile.</p>
                     </div>
                   ) : !problems.length && (
@@ -290,7 +303,7 @@ function NewBooking() {
               )}
               <div className="pt-2"><ErrorNote error={error} /></div>
               <Button className="w-full" size="lg" disabled={!ready || saving} onClick={save}>
-                {saving ? "Saving…" : quote?.approvals_needed.length ? "Send for approval" : "Confirm booking"}
+                {saving ? "Saving…" : waits.length ? "Send for approval" : "Confirm booking"}
               </Button>
               {o && !o.my_limits.govt_rate_eligible && isGovt && <Badge tone="amber">You are not govt-rate eligible</Badge>}
             </CardBody>
