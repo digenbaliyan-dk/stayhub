@@ -88,6 +88,9 @@ class AccessRulesTest(SeededTestCase):
         self.assertEqual(ho["kpis"]["properties"], 49)
         self.assertEqual(pm["kpis"]["properties"], 1)
         self.assertEqual(self.client_for("hk.sukhatal").get("/api/dashboard/summary/").status_code, 403)
+        self.assertEqual(len(ho["houses"]), 49)
+        self.assertIsNone(ho["arriving"])  # guest names only on the dashboard of one guest house
+        self.assertEqual(sum(r["total"] for r in pm["rooms_tonight"]), pm["kpis"]["rooms"])
 
 
 class PropertyAndRoomMastersTest(SeededTestCase):
@@ -199,6 +202,9 @@ class SuperAdminUserSetupTest(SeededTestCase):
         self.assertEqual(list(u.approval_rights.values_list("code", flat=True)), ["REFUND"])
         self.assertFalse(u.is_superuser)
         c = self.client_for_pw("pm.almora", "Strong#Pass2026")
+        self.assertEqual(c.get("/api/properties/").status_code, 403)  # the first password must be changed
+        c.post("/api/auth/change-password/", {"old": "Strong#Pass2026", "new": "Own#Pass2026x"}, format="json")
+        c = self.client_for_pw("pm.almora", "Own#Pass2026x")
         self.assertEqual(c.get("/api/properties/").data["count"], 1)
 
     def client_for_pw(self, username, password):
@@ -245,3 +251,62 @@ class SuperAdminUserSetupTest(SeededTestCase):
         self.assertTrue(u.is_superuser)
         self.assertEqual(u.role.code, "SA")
         self.assertEqual(self.client_for_pw("admin.kmvn", "Live#Admin2026").get("/api/users/").status_code, 200)
+
+
+class MasterFormTest(SeededTestCase):
+    """The entry form on the Masters screen works for every master."""
+
+    def catalogue(self):
+        from config.urls import CATALOGUE
+        return CATALOGUE
+
+    def test_every_master_describes_its_form_and_saves_unchanged(self):
+        c = self.client_for("superadmin")
+        for m in self.catalogue():
+            with self.subTest(m["model"]):
+                form = c.get(f"{m['endpoint']}form/")
+                self.assertEqual(form.status_code, 200, form.content)
+                self.assertTrue(form.data["can_edit"])
+                rows = c.get(m["endpoint"], {"page_size": 1}).data["results"]
+                if rows:
+                    names = [f["name"] for f in form.data["fields"] if f["type"] != "file" and not f["fixed"]]
+                    r = c.patch(f"{m['endpoint']}{rows[0]['id']}/", {n: rows[0][n] for n in names}, format="json")
+                    self.assertEqual(r.status_code, 200, r.content)
+
+    def test_form_says_what_the_user_may_do(self):
+        url = "/api/masters/rooms/roomcategory/form/"
+        self.assertTrue(self.client_for("ho.admin").get(url).data["can_add"])
+        self.assertFalse(self.client_for("clm.nainital").get(url).data["can_add"])
+        block = self.client_for("pm.sukhatal").get("/api/masters/rooms/blockfloor/form/").data
+        self.assertTrue(block["can_add"])
+        prop = next(f for f in block["fields"] if f["name"] == "property")
+        self.assertEqual([o["label"] for o in prop["options"]], ["TRH Sukhatal"])  # only their own guest house
+
+    def test_no_second_row_where_only_one_makes_sense(self):
+        c = self.client_for("superadmin")
+        for url in ("system_settings/organisationprofile", "users/passwordpolicy", "org/orglevel"):
+            self.assertFalse(c.get(f"/api/masters/{url}/form/").data["can_add"], url)
+        units = next(f for f in c.get("/api/masters/org/cluster/form/").data["fields"] if f["name"] == "org_unit")
+        self.assertEqual([o["used"] for o in units["options"]], [True] * 6)  # each cluster unit has its cluster
+
+    def test_mistakes_get_a_plain_message_not_a_server_error(self):
+        c = self.client_for("superadmin")
+        limit = c.get("/api/masters/users/approvallimit/").data["results"][0]
+        r = c.post("/api/masters/users/approvallimit/", {"approval_type": limit["approval_type"], "role": limit["role"]}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("already a row with the same approval type and role", str(r.data))
+        unit = c.get("/api/masters/org/orgunit/", {"level": 4}).data["results"][0]
+        r = c.post("/api/masters/org/orgunit/", {"code": "x1", "name": "X", "level": 4, "parent": unit["id"]}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("exactly one level above", str(r.data))
+        r = c.post("/api/masters/geography/language/", {"code": "KU", "name": "Kumaoni", "valid_from": "2027-02-01", "valid_to": "2027-01-01"}, format="json")
+        self.assertIn("valid_to", r.data)
+
+    def test_cancellation_policy_lines_are_checked(self):
+        c = self.client_for("ho.admin")
+        url = "/api/masters/tariffs/cancellationpolicy/"
+        good = {"code": "GROUP", "name": "Groups", "slabs": [{"days_before": 15, "refund_percent": 80}]}
+        self.assertEqual(c.post(url, good, format="json").status_code, 201)
+        r = c.post(url, {**good, "code": "BAD", "slabs": [{"days_before": 15, "refund_percent": 180}]}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("slabs", r.data)

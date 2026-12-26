@@ -1,6 +1,7 @@
 "use client";
 
 import { KeyRound, Plus, Search, ShieldCheck } from "lucide-react";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { PageTitle } from "@/components/shell";
@@ -12,6 +13,8 @@ import { Input, Select } from "@/components/ui/input";
 import { Modal } from "@/components/ui/modal";
 import type { Page } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { fmtDateTime } from "@/lib/bookings";
+import { ACCESS, type Access } from "@/lib/super-admin";
 import { send, useApi } from "@/lib/useApi";
 import { cn } from "@/lib/utils";
 
@@ -19,12 +22,17 @@ type U = {
   id: number; username: string; first_name: string; last_name: string; email: string; mobile: string; employee_id: string;
   role: number | null; role_name: string | null; org_unit: number | null; org_unit_name: string | null; department: number | null;
   govt_rate_eligible: boolean; approval_rights: number[]; is_staff: boolean; is_active: boolean; last_login: string | null;
+  is_locked: boolean; must_change_password: boolean; own_rights: OwnRight[];
 };
+type OwnRight = { module: number; access: Access; valid_to: string | null; reason: string };
 type Options = {
   roles: { id: number; code: string; name: string; level: number; description: string }[];
   org_units: { id: number; code: string; name: string; level: number; path: string }[];
   approval_types: { id: number; code: string; name: string }[];
   departments: { id: number; code: string; name: string }[];
+  modules: { id: number; code: string; name: string }[];
+  role_rights: { role: number; module: number; access: Access }[];
+  min_length: number;
 };
 
 const LEVEL_NAME = ["", "State HQ", "Head office", "Cluster", "Guest house", "Desk staff"];
@@ -79,6 +87,7 @@ export default function UsersPage() {
                 <th className="px-5 py-3 font-semibold">Works in</th>
                 <th className="px-5 py-3 font-semibold">Govt rates</th>
                 <th className="px-5 py-3 font-semibold">Can approve</th>
+                <th className="px-5 py-3 font-semibold">Last sign-in</th>
                 <th className="px-5 py-3 font-semibold">Status</th>
               </tr>
             </thead>
@@ -89,15 +98,16 @@ export default function UsersPage() {
                     <b className="text-ink">{`${u.first_name} ${u.last_name}`.trim() || u.username}</b>
                     <span className="block text-xs text-mute">{u.username}{u.mobile ? ` · ${u.mobile}` : ""}</span>
                   </td>
-                  <td className="px-5 py-3 text-ink">{u.role_name ?? "–"}</td>
+                  <td className="px-5 py-3 text-ink">{u.role_name ?? "–"}{u.own_rights.length > 0 && <span className="mt-1 block"><Badge tone="amber">Own rights</Badge></span>}</td>
                   <td className="px-5 py-3 text-mute">{u.org_unit_name ?? "–"}</td>
                   <td className="px-5 py-3">{u.govt_rate_eligible ? <Badge tone="green">Eligible</Badge> : <span className="text-mute">–</span>}</td>
                   <td className="max-w-64 px-5 py-3 text-mute">{u.approval_rights.length ? u.approval_rights.map((a) => rights[a]).filter(Boolean).join(", ") : "–"}</td>
-                  <td className="px-5 py-3">{u.is_active ? <Badge tone="blue">Active</Badge> : <Badge>Switched off</Badge>}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-mute">{u.last_login ? fmtDateTime(u.last_login) : "Never"}</td>
+                  <td className="px-5 py-3">{!u.is_active ? <Badge>Switched off</Badge> : u.is_locked ? <Badge tone="red">Locked</Badge> : <Badge tone="blue">Active</Badge>}</td>
                 </tr>
               ))}
               {users.data && !users.data.results.length && (
-                <tr><td colSpan={6} className="px-5 py-8 text-center text-mute">No users match.</td></tr>
+                <tr><td colSpan={7} className="px-5 py-8 text-center text-mute">No users match.</td></tr>
               )}
             </tbody>
           </table>
@@ -110,13 +120,14 @@ export default function UsersPage() {
           isSelf={editing !== "new" && editing.id === me.id}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); users.reload(); }}
+          onChanged={users.reload}
         />
       )}
     </div>
   );
 }
 
-function UserModal({ user, options, isSelf, onClose, onSaved }: { user: U | null; options: Options; isSelf: boolean; onClose: () => void; onSaved: () => void }) {
+function UserModal({ user, options, isSelf, onClose, onSaved, onChanged }: { user: U | null; options: Options; isSelf: boolean; onClose: () => void; onSaved: () => void; onChanged: () => void }) {
   const [f, setF] = useState({
     username: user?.username ?? "", password: "", first_name: user?.first_name ?? "", last_name: user?.last_name ?? "",
     email: user?.email ?? "", mobile: user?.mobile ?? "", employee_id: user?.employee_id ?? "",
@@ -128,6 +139,9 @@ function UserModal({ user, options, isSelf, onClose, onSaved }: { user: U | null
   const [pwMsg, setPwMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [own, setOwn] = useState<OwnRight[]>(user?.own_rights ?? []);
+  const [reason, setReason] = useState(user?.own_rights[0]?.reason ?? "");
+  const [locked, setLocked] = useState(user?.is_locked ?? false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
 
   const role = options.roles.find((r) => String(r.id) === f.role);
@@ -144,7 +158,9 @@ function UserModal({ user, options, isSelf, onClose, onSaved }: { user: U | null
       delete body.username;
       delete body.password;
     }
-    const err = await send(user ? `/api/users/${user.id}/` : "/api/users/", user ? "PATCH" : "POST", body);
+    let err = await send(user ? `/api/users/${user.id}/` : "/api/users/", user ? "PATCH" : "POST", body);
+    if (!err && user && role?.code !== "SA" && (JSON.stringify(own) !== JSON.stringify(user.own_rights) || reason !== (user.own_rights[0]?.reason ?? "")))
+      err = await send(`/api/users/${user.id}/own-rights/`, "PUT", { reason, rights: own });
     setSaving(false);
     if (err) setError(err);
     else onSaved();
@@ -154,7 +170,19 @@ function UserModal({ user, options, isSelf, onClose, onSaved }: { user: U | null
     if (!user) return;
     const err = await send(`/api/users/${user.id}/set_password/`, "POST", { password: newPw });
     setPwMsg(err ?? "ok");
-    if (!err) setNewPw("");
+    if (err) return;
+    setNewPw("");
+    setLocked(false);
+    onChanged();
+  }
+
+  async function unlock() {
+    if (!user) return;
+    const err = await send(`/api/users/${user.id}/unlock/`, "POST");
+    setError(err);
+    if (err) return;
+    setLocked(false);
+    onChanged();
   }
 
   return (
@@ -176,7 +204,7 @@ function UserModal({ user, options, isSelf, onClose, onSaved }: { user: U | null
         {!user && (
           <>
             <Field label="Login name" hint="e.g. pm.binsar. Cannot change later."><Input value={f.username} onChange={set("username")} autoFocus autoComplete="off" /></Field>
-            <Field label="First password" hint="At least 8 characters. Ask them to change it."><Input type="password" value={f.password} onChange={set("password")} autoComplete="new-password" /></Field>
+            <Field label="First password" hint={`At least ${options.min_length} characters. They choose their own at the first sign-in.`}><Input type="password" value={f.password} onChange={set("password")} autoComplete="new-password" /></Field>
           </>
         )}
         <Field label="First name"><Input value={f.first_name} onChange={set("first_name")} /></Field>
@@ -235,19 +263,28 @@ function UserModal({ user, options, isSelf, onClose, onSaved }: { user: U | null
               );
             })}
           </div>
-          <p className="mt-1.5 text-xs text-mute">The amount each role may approve is set in Masters → Approval limits.</p>
+          <p className="mt-1.5 text-xs text-mute">The amount each role may approve is set under <Link href="/super-admin?tab=roles" className="font-semibold text-acc">Super admin, Roles & limits</Link>.</p>
         </div>
         <div className="sm:col-span-2">
           <Toggle label="Login active" hint={isSelf ? "You cannot switch off your own login" : "Untick when someone leaves or is transferred out"} checked={f.is_active} disabled={isSelf} onChange={(v) => setF({ ...f, is_active: v })} />
         </div>
 
+        {user && role && role.code !== "SA" && <OwnRights options={options} role={role.id} own={own} setOwn={setOwn} reason={reason} setReason={setReason} />}
+
+        {locked && (
+          <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">
+            Locked after too many wrong passwords. It opens again by itself after 15 minutes.
+            <Button size="sm" variant="outline" onClick={unlock}>Unlock now</Button>
+          </div>
+        )}
+
         {user && (
           <div className="sm:col-span-2 mt-2 rounded-xl border border-line bg-bg/50 p-4">
             <p className="flex items-center gap-2 text-sm font-semibold text-ink"><KeyRound className="h-4 w-4" /> Set a new password</p>
-            <p className="mt-0.5 text-xs text-mute">For when they forget it. Tell them the new password in person or by phone.</p>
+            <p className="mt-0.5 text-xs text-mute">{isSelf ? "This changes your own password and signs you out." : "For when they forget it. Tell them in person or by phone. They choose their own at the next sign-in."}</p>
             <div className="mt-3 flex gap-2">
               <Input type="password" value={newPw} onChange={(e) => { setNewPw(e.target.value); setPwMsg(null); }} placeholder="New password" autoComplete="new-password" />
-              <Button variant="outline" onClick={setPassword} disabled={newPw.length < 8}>Set password</Button>
+              <Button variant="outline" onClick={setPassword} disabled={newPw.length < options.min_length}>Set password</Button>
             </div>
             {pwMsg === "ok" ? <p className="mt-2 text-sm text-ok">Password changed.</p> : <div className="mt-2"><ErrorNote error={pwMsg} /></div>}
           </div>
@@ -255,5 +292,45 @@ function UserModal({ user, options, isSelf, onClose, onSaved }: { user: U | null
       </div>
       <div className="mt-4"><ErrorNote error={error} /></div>
     </Modal>
+  );
+}
+
+/** Pages where this one person may do more or less than the role. */
+function OwnRights({ options, role, own, setOwn, reason, setReason }: { options: Options; role: number; own: OwnRight[]; setOwn: (v: OwnRight[]) => void; reason: string; setReason: (v: string) => void }) {
+  const [open, setOpen] = useState(own.length > 0);
+  const of = Object.fromEntries(options.role_rights.filter((r) => r.role === role).map((r) => [r.module, r.access]));
+  const set = (module: number, access: string) => {
+    const now = own.find((o) => o.module === module);
+    const rest = own.filter((o) => o.module !== module);
+    setOwn(access ? [...rest, { module, access: access as Access, valid_to: now?.valid_to ?? null, reason }] : rest);
+  };
+  return (
+    <div className="sm:col-span-2 rounded-xl border border-line p-4">
+      <Toggle label="Own rights for this person" hint="Different from the role, page by page. For example while covering for someone." checked={open} onChange={(v) => { setOpen(v); if (!v) setOwn([]); }} />
+      {open && (
+        <>
+          <div className="mt-3 divide-y divide-line">
+            {options.modules.filter((m) => m.code !== "SUPERADMIN").map((m) => {
+              const mine = own.find((o) => o.module === m.id);
+              return (
+                <div key={m.id} className="flex flex-wrap items-center gap-2 py-1.5 text-sm">
+                  <span className={cn("min-w-40 flex-1", mine ? "font-semibold text-ink" : "text-mute")}>{m.name}</span>
+                  <Select className="h-9 w-48" aria-label={`${m.name}: rights of this person`} value={mine?.access ?? ""} onChange={(e) => set(m.id, e.target.value)}>
+                    <option value="">As the role ({ACCESS[of[m.id] ?? "NONE"].toLowerCase()})</option>
+                    {(Object.keys(ACCESS) as Access[]).filter((a) => m.code !== "USERS" || a !== "FULL").map((a) => <option key={a} value={a}>{ACCESS[a]}</option>)}
+                  </Select>
+                  {mine && (
+                    <label className="flex items-center gap-2 text-xs text-mute">until
+                      <Input type="date" className="h-9 w-40" aria-label={`${m.name}: last day`} value={mine.valid_to ?? ""} onChange={(e) => setOwn(own.map((o) => (o.module === m.id ? { ...o, valid_to: e.target.value || null } : o)))} />
+                    </label>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {own.length > 0 && <Field className="mt-3" label="Why" hint="Needed. It is kept with the rights."><Input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} /></Field>}
+        </>
+      )}
+    </div>
   );
 }

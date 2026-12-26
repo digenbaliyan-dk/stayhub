@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { openPdf } from "@/lib/api";
 import { fmtTime } from "@/lib/housekeeping";
+import { inUse } from "@/lib/idle";
 import { type Kot, type KotStatus, type RRights, call } from "@/lib/restaurant";
 import { useApi } from "@/lib/useApi";
 import { cn } from "@/lib/utils";
@@ -24,7 +25,10 @@ export function Kitchen({ property, say }: { property: number; say: Say }) {
   const list = useApi<{ tickets: Kot[]; now: string; rights: RRights }>(`/api/restaurant/kitchen/?property=${property}`);
   const { reload } = list;
   useEffect(() => {
-    const t = setInterval(reload, 10000);
+    const t = setInterval(() => {
+      inUse(); // the screen hangs on the wall: it must not sign out while it is open
+      reload();
+    }, 10000);
     return () => clearInterval(t);
   }, [reload]);
   const now = list.data ? new Date(list.data.now).getTime() : 0;

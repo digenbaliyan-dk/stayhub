@@ -33,9 +33,9 @@ export function useApi<T>(path: string | null) {
 }
 
 /** Send a change to the API. Returns the error message (or null when it worked). */
-export async function send(path: string, method: "POST" | "PATCH" | "PUT", body: unknown): Promise<string | null> {
+export async function send(path: string, method: "POST" | "PATCH" | "PUT" | "DELETE", body?: unknown): Promise<string | null> {
   try {
-    await api(path, { method, body: JSON.stringify(body) });
+    await api(path, { method, body: body === undefined || body instanceof FormData ? body : JSON.stringify(body) });
     return null;
   } catch (e) {
     return e instanceof Error ? e.message : String(e);

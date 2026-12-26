@@ -193,9 +193,9 @@ class CreditTest(BillingTestCase):
 
     def test_credit_limit_stops_check_out(self):
         acc = Account.objects.filter(is_active=True).first()
-        acc.credit_limit = Decimal("100")
-        acc.save()
         b = self.in_house(account=acc.id)
+        acc.credit_limit = Decimal("100")  # lowered during the stay; a booking above it would not get this far
+        acc.save()
         r = self.fd.post(f"/api/bookings/{b['id']}/check_out/", {}, format="json")
         self.assertEqual(r.status_code, 400)
         self.assertIn("credit limit", str(r.data))

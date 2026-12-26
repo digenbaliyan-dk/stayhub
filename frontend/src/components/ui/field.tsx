@@ -62,15 +62,21 @@ export function Toggle({
   );
 }
 
+/** One line from an API error, however deep it is: {"guest": {"mobile": ["Enter a number."]}} becomes "guest, mobile: Enter a number." */
+function lines(v: unknown, path: string[] = []): string[] {
+  if (v === null || v === undefined) return [];
+  if (Array.isArray(v) && v.every((x) => typeof x !== "object")) return lines(v.join(" "), path);
+  if (typeof v === "object")
+    return Object.entries(v).flatMap(([k, x]) => lines(x, k === "non_field_errors" || k === "detail" || /^\d+$/.test(k) ? path : [...path, k.replaceAll("_", " ")]));
+  return v === "" ? [] : [(path.length ? `${path.join(", ")}: ` : "") + String(v)];
+}
+
 /** Turns an API error like {"name":["This field is required."]} into a readable line. */
 export function ErrorNote({ error }: { error: string | null }) {
   if (!error) return null;
   let text = error;
   try {
-    const obj = JSON.parse(error) as Record<string, string[] | string>;
-    text = Object.entries(obj)
-      .map(([k, v]) => `${k === "non_field_errors" ? "" : k.replaceAll("_", " ") + ": "}${Array.isArray(v) ? v.join(" ") : v}`)
-      .join(" · ");
+    text = lines(JSON.parse(error)).join(" · ") || error;
   } catch {}
-  return <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{text}</p>;
+  return <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{text}</p>;
 }

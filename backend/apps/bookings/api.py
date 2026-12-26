@@ -6,15 +6,19 @@ Bookings API.
                                              ?status= ?property= ?date_from= ?date_to= ?search=
     POST  /api/bookings/                     make a booking (may wait for approval)
     GET   /api/bookings/<id>/                one booking with rooms, approvals, payments and allowed actions
+                                             ?account= ?official=1 (every booking with an account)
     PATCH /api/bookings/<id>/                change dates, rooms, guests or guest details
     GET   /api/bookings/options/             lists the booking form needs (guest categories, channels...)
     GET   /api/bookings/availability/        ?property=&check_in=&check_out=&guest_category= free rooms + rates
     POST  /api/bookings/quote/               price a stay without saving it
+    GET   /api/bookings/guest_lookup/        ?mobile= has this guest stayed before, VIP, note, block list
     POST  /api/bookings/<id>/cancel/         cancel; refund from the cancellation policy
     POST  /api/bookings/<id>/check_in/       assign rooms and check in (front desk)
     POST  /api/bookings/<id>/check_out/      settle and check out (front desk)
     POST  /api/bookings/<id>/no_show/        mark a guest who never came
     POST  /api/bookings/<id>/payments/       record a payment
+    POST  /api/bookings/<id>/members/        {members: [{name, designation}]} names in a group, until check-out
+    GET   /api/bookings/<id>/letter/         allotment letter (PDF) for a department, company or requisition
     GET   /api/bookings/calendar/            ?property=&start=&days= room-by-night grid (see calendar.py)
     GET   /api/govt-quotas/                  govt room quotas in the user's scope (?property=)
     POST  /api/govt-quotas/                  add a quota (Super admin only); PATCH /api/govt-quotas/<id>/ to change
@@ -28,6 +32,7 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Count, Q
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -36,6 +41,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing import credit as C
 from apps.billing import services as B
 from apps.core.api import ScopedModelViewSet
 from apps.core.permissions import ModulePermission
@@ -51,11 +57,14 @@ from apps.restaurant.services import open_orders_of
 from apps.rooms.models import PropertyRoomCategory, Room, RoomCategory
 from apps.tariffs.models import CancellationReason, DiscountType, MealPlan
 
+from . import formc as F
+from . import guests as G
 from . import services as S
 from .calendar import room_calendar
-from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota, Guest, Payment
+from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota, GroupMember, Guest, Payment
 
 ACTIVE = {"is_active": True}
+ZERO = Decimal(0)
 
 
 def _fk(model, **filters):
@@ -74,9 +83,22 @@ class GuestIn(serializers.Serializer):
     designation = serializers.CharField(max_length=120, required=False, allow_blank=True)
 
 
+class GuestPatchIn(GuestIn):
+    """Guest details inside a changed booking: only what is sent changes."""
+
+    full_name = serializers.CharField(max_length=150, required=False)
+    mobile = serializers.RegexField(r"^\+?[0-9 -]{8,15}$", required=False,
+                                    error_messages={"invalid": "Enter a valid mobile number."})
+
+
 class RoomsIn(serializers.Serializer):
     room_category = _fk(RoomCategory, **ACTIVE)
     quantity = serializers.IntegerField(min_value=0, max_value=60)
+
+
+class MemberIn(serializers.Serializer):
+    name = serializers.CharField(max_length=150)
+    designation = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
 
 
 class PaymentIn(serializers.Serializer):
@@ -111,6 +133,10 @@ class StayIn(serializers.Serializer):
                                                        required=False, allow_null=True)
     discount_percent = serializers.DecimalField(max_digits=5, decimal_places=2, min_value=Decimal(0),
                                                 max_value=Decimal(100), required=False, default=Decimal(0))
+    account = serializers.PrimaryKeyRelatedField(queryset=Account.objects.filter(**ACTIVE), required=False,
+                                                 allow_null=True)
+    pay_at_desk = serializers.BooleanField(required=False, default=False)
+    members = MemberIn(many=True, required=False)
 
     def validate(self, attrs):
         user = self.context["request"].user
@@ -130,13 +156,23 @@ class StayIn(serializers.Serializer):
         grade = attrs.get("govt_grade")
         if grade and attrs["guest_category"].tariff_basis == "public":
             raise serializers.ValidationError({"govt_grade": "A govt grade applies only to govt guest categories."})
+        acc = attrs.get("account")
+        if acc and acc.govt_grade_id and not grade and attrs["guest_category"].tariff_basis != "public":
+            attrs["govt_grade"] = acc.govt_grade
+        # The discount head office agreed with this account comes off by itself and needs no approval.
+        attrs["agreed_rate"] = bool(acc and acc.discount_percent and not dt
+                                    and attrs["guest_category"].tariff_basis == "public")
+        if attrs["agreed_rate"]:
+            attrs["discount_percent"] = acc.discount_percent
+        people = len(attrs.get("members") or [])
+        if people and people + 1 > attrs["adults"] + attrs["children"]:
+            raise serializers.ValidationError({"adults": f"{people + 1} people are named (with the leader), but the "
+                                                         f"booking is for {attrs['adults'] + attrs['children']}."})
         return attrs
 
 
 class BookingIn(StayIn):
     source = _fk(BookingSource, **ACTIVE)
-    account = serializers.PrimaryKeyRelatedField(queryset=Account.objects.filter(**ACTIVE), required=False,
-                                                 allow_null=True)
     requisition_ref = serializers.CharField(max_length=80, required=False, allow_blank=True)
     ota_ref = serializers.CharField(max_length=60, required=False, allow_blank=True)
     purpose = serializers.CharField(max_length=200, required=False, allow_blank=True)
@@ -151,9 +187,6 @@ class BookingIn(StayIn):
             raise serializers.ValidationError({"requisition_ref": f"{cat.name} needs the requisition or letter number."})
         if attrs["source"].channel_type == "ota" and not attrs.get("ota_ref"):
             raise serializers.ValidationError({"ota_ref": "Enter the OTA's booking reference."})
-        acc = attrs.get("account")
-        if acc and acc.govt_grade_id and not attrs.get("govt_grade") and cat.tariff_basis != "public":
-            attrs["govt_grade"] = acc.govt_grade
         return attrs
 
 
@@ -168,7 +201,7 @@ class ModifyIn(serializers.Serializer):
     purpose = serializers.CharField(max_length=200, required=False, allow_blank=True)
     special_requests = serializers.CharField(required=False, allow_blank=True)
     requisition_ref = serializers.CharField(max_length=80, required=False, allow_blank=True)
-    guest = GuestIn(required=False, partial=True)
+    guest = GuestPatchIn(required=False)
 
 
 def _errors(errs: dict):
@@ -177,7 +210,7 @@ def _errors(errs: dict):
 
 
 def _guest_for(data: dict, user) -> Guest:
-    g = Guest.objects.filter(mobile=data["mobile"], full_name__iexact=data["full_name"].strip()).first()
+    g = G.find(data["mobile"], data["full_name"])
     if g is None:
         g = Guest(created_by=user)
     for k, v in data.items():
@@ -205,7 +238,14 @@ def _actions(user, b: Booking) -> list[str]:
         out.append("check_out")
     if b.status in (st.PENDING, st.CONFIRMED, st.CHECKED_IN, st.CHECKED_OUT) and b.balance > B.SETTLED:
         out.append("pay")
+    if b.account_id and b.status in (st.PENDING, st.CONFIRMED, st.CHECKED_IN):
+        out.append("members")
     return out
+
+
+def has_letter(b: Booking) -> bool:
+    """An allotment letter goes to a department or company once the rooms are confirmed."""
+    return bool(b.account_id or b.requisition_ref) and b.status in Booking.SOLD
 
 
 def booking_row(b: Booking) -> dict:
@@ -219,24 +259,33 @@ def booking_row(b: Booking) -> dict:
         "adults": b.adults, "children": b.children,
         "rooms_count": b.rooms_count if hasattr(b, "rooms_count") else b.rooms.count(),
         "total_amount": b.total_amount, "created_at": b.created_at,
+        "account": b.account_id, "account_name": str(b.account or ""), "pay_at_desk": b.pay_at_desk,
+        "requisition_ref": b.requisition_ref, "purpose": b.purpose,
     }
 
 
 def booking_detail(b: Booking, user) -> dict:
     d = booking_row(b)
     g = b.guest
+    blocked = G.block_of(g)
     d.update({
         "guest": {"id": g.id, "full_name": g.full_name, "mobile": g.mobile, "email": g.email,
                   "id_proof_type": g.id_proof_type_id, "id_proof_type_name": str(g.id_proof_type or ""),
-                  "id_proof_no": g.id_proof_no, "address": g.address, "city": g.city, "designation": g.designation},
-        "source": b.source_id, "account": b.account_id, "account_name": str(b.account or ""),
+                  "id_proof_no": g.id_proof_no, "address": g.address, "city": g.city, "designation": g.designation,
+                  "is_vip": g.pk in G.vips([g.pk], user), "staff_note": g.staff_note,
+                  "blocked": G.block_text(blocked) if blocked else ""},
+        "form_c": F.summary(b, user),
+        "source": b.source_id,
+        "members": [{"name": m.name, "designation": m.designation} for m in b.members.all()],
+        "has_letter": has_letter(b),
         "govt_grade": b.govt_grade_id, "govt_grade_name": str(b.govt_grade or ""),
-        "requisition_ref": b.requisition_ref, "ota_ref": b.ota_ref, "purpose": b.purpose,
+        "ota_ref": b.ota_ref,
         "special_requests": b.special_requests, "from_channel": b.from_channel,
         "commission_amount": b.commission_amount,
         "channel_notes": list(b.channel_messages.filter(status="ATTENTION").values_list("text", flat=True)),
         "meal_plan": b.meal_plan_id, "meal_plan_name": str(b.meal_plan or "Room only"),
-        "discount_type_name": str(b.discount_type or ""), "discount_percent": b.discount_percent,
+        "discount_type_name": str(b.discount_type or ("agreed rate" if b.discount_percent else "")),
+        "discount_percent": b.discount_percent,
         "room_amount": b.room_amount, "discount_amount": b.discount_amount, "extra_amount": b.extra_amount,
         "meal_amount": b.meal_amount, "tax_amount": b.tax_amount,
         "paid_amount": b.paid_amount, "balance": b.balance,
@@ -296,8 +345,67 @@ def _lock_property(prop_id):
     Property.objects.select_for_update().filter(pk=prop_id).first()
 
 
+def _set_members(b: Booking, members) -> None:
+    b.members.all().delete()
+    GroupMember.objects.bulk_create([GroupMember(booking=b, name=m["name"].strip(),
+                                                 designation=m.get("designation", "").strip()) for m in members])
+
+
+@transaction.atomic
+def create_booking(data: dict, request) -> Booking:
+    """Check, price and save a booking. Used by the booking screens and by requisitions (corporate app)."""
+    s = BookingIn(data=data, context={"request": request})
+    s.is_valid(raise_exception=True)
+    d = s.validated_data
+    user = request.user
+    prop = d["property"]
+    members = d.get("members") or []
+    _lock_property(prop.id)
+    if d.get("account"):  # two bookings at once must not both use the last of an account's credit
+        Account.objects.select_for_update().filter(pk=d["account"].pk).first()
+    _errors(S.check_stay(prop, d["check_in"], d["check_out"], d["room_map"], d.get("govt_grade"),
+                         rate_type=S.rate_type_for(d["guest_category"], d.get("govt_grade")),
+                         officers=1 + len(members)))
+    q = S.price(prop, d["check_in"], d["check_out"], d["room_map"], d["guest_category"], d["adults"],
+                d["children"], d.get("meal_plan"), d["discount_percent"], d.get("govt_grade"))
+    _errors(q.errors)
+    guest = _guest_for(d["guest"], user)
+    needed = S.approvals_needed(user, q.rate_type, ZERO if d["agreed_rate"] else d["discount_percent"],
+                                d.get("discount_type"), d["guest_category"])
+    b = Booking(
+        property=prop, guest=guest, guest_category=d["guest_category"], source=d["source"],
+        account=d.get("account"), pay_at_desk=bool(d.get("account") and d["pay_at_desk"]),
+        govt_grade=d.get("govt_grade"), requisition_ref=d.get("requisition_ref", ""),
+        ota_ref=d.get("ota_ref", ""), purpose=d.get("purpose", ""), special_requests=d.get("special_requests", ""),
+        check_in=d["check_in"], check_out=d["check_out"], adults=d["adults"], children=d["children"],
+        meal_plan=d.get("meal_plan"), discount_type=d.get("discount_type"),
+        discount_percent=d["discount_percent"],
+        status=Booking.Status.PENDING if needed else Booking.Status.CONFIRMED,
+        created_by=user, updated_by=user,
+    )
+    for f in ("room_amount", "discount_amount", "extra_amount", "meal_amount", "tax_amount", "total_amount"):
+        setattr(b, f, getattr(q, f))
+    b.rate_type = q.rate_type
+    b.commission_amount = S.commission_for(b.source, q)
+    b.save()
+    BookingRoom.objects.bulk_create([
+        BookingRoom(booking=b, room_category_id=ln["room_category"], rate=ln["rate"], net_rate=ln["net_rate"],
+                    night_rates=ln["nights"])
+        for ln in q.lines
+    ])
+    _set_members(b, members)
+    S.create_approvals(b, user, needed)
+    adv = d.get("advance")
+    if adv:
+        B.record_payment(b, adv.get("kind", "PAYMENT"), adv["amount"], adv["mode"], user,
+                         reference=adv.get("reference", ""), note="Advance with the booking")
+    G.check_booking(b, user)
+    C.check_booking(b, user)
+    return b
+
+
 class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
-    queryset = Booking.objects.select_related("property", "guest", "guest_category", "source")
+    queryset = Booking.objects.select_related("property", "guest", "guest_category", "source", "account")
     permission_classes = [ModulePermission]
     module = "BOOKINGS"
     serializer_class = BookingIn
@@ -325,6 +433,10 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
             qs = qs.filter(status__in=p["status"].split(","))
         if p.get("property"):
             qs = qs.filter(property_id=p["property"])
+        if p.get("account"):
+            qs = qs.filter(account_id=p["account"])
+        if p.get("official") == "1":
+            qs = qs.filter(account__isnull=False)
         if p.get("date_from"):
             qs = qs.filter(check_out__gt=p["date_from"])
         if p.get("date_to"):
@@ -332,7 +444,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         if p.get("search"):
             s = p["search"].strip()
             qs = qs.filter(Q(booking_no__icontains=s) | Q(guest__full_name__icontains=s) | Q(guest__mobile__icontains=s)
-                           | Q(ota_ref__icontains=s) | Q(requisition_ref__icontains=s))
+                           | Q(ota_ref__icontains=s) | Q(requisition_ref__icontains=s) | Q(account__name__icontains=s))
         qs = qs.order_by("check_in", "id") if view in ("arrivals", "upcoming", "in_house", "departures") \
             else qs.order_by("-check_in", "-id")
         page = self.paginate_queryset(qs)
@@ -361,7 +473,9 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
             "meal_plans": rows(MealPlan.objects.filter(is_active=True, offered=True), "price_per_person"),
             "discount_types": rows(DiscountType.objects.filter(**ACTIVE), "is_percent", "value", "max_percent",
                                    "needs_approval"),
-            "accounts": rows(Account.objects.filter(**ACTIVE).select_related("type"), "govt_grade_id"),
+            "accounts": [{"id": a.id, "code": a.code, "name": a.name, "type_code": a.type.code,
+                          "govt_grade_id": a.govt_grade_id, "discount_percent": a.discount_percent}
+                         for a in Account.objects.filter(**ACTIVE).select_related("type")],
             "govt_grades": rows(GovtGrade.objects.filter(**ACTIVE), "max_nights", "max_rooms", "rate_type"),
             "id_proof_types": rows(IdProofType.objects.filter(**ACTIVE)),
             "payment_modes": rows(PaymentMode.objects.filter(**ACTIVE).exclude(code__in=["BILLTO", "ONLINE"]),
@@ -399,6 +513,28 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
 
     @extend_schema(responses=OpenApiTypes.OBJECT)
     @action(detail=False, methods=["get"])
+    def guest_lookup(self, request):
+        """
+        What the desk should know when a mobile number is typed. The whole number is needed, and only the
+        details that fill the form come back: a guest may have stayed outside the user's scope.
+        """
+        if not can_edit_model(request.user, Booking):
+            raise PermissionDenied("Only those who make bookings may look up a guest.")
+        found = list(G.same_number(request.query_params.get("mobile", "")).select_related("block_reason")
+                     .annotate(stays=Count("bookings", filter=Q(bookings__status__in=G.STAYED)))
+                     .order_by("-stays", "full_name")[:8])
+        blocked = next((g for g in found if g.is_blocked), None)
+        vips = G.vips([g.pk for g in found], request.user)
+        return Response({
+            "guests": [{"id": g.id, "full_name": g.full_name, "email": g.email, "city": g.city,
+                        "designation": g.designation, "stays": g.stays, "is_vip": g.pk in vips,
+                        "staff_note": g.staff_note, "is_blocked": g.is_blocked} for g in found],
+            "blocked": G.block_text(blocked) if blocked else "",
+            "may_allow": G.may_allow(request.user),
+        })
+
+    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @action(detail=False, methods=["get"])
     def calendar(self, request):
         p = request.query_params
         try:
@@ -420,59 +556,24 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         s.is_valid(raise_exception=True)
         d = s.validated_data
         problems = S.check_stay(d["property"], d["check_in"], d["check_out"], d["room_map"], d.get("govt_grade"),
-                                rate_type=S.rate_type_for(d["guest_category"], d.get("govt_grade")))
+                                rate_type=S.rate_type_for(d["guest_category"], d.get("govt_grade")),
+                                officers=1 + len(d.get("members") or []))
         q = S.price(d["property"], d["check_in"], d["check_out"], d["room_map"], d["guest_category"], d["adults"],
                     d["children"], d.get("meal_plan"), d["discount_percent"], d.get("govt_grade"))
-        needed = S.approvals_needed(request.user, q.rate_type, d["discount_percent"], d.get("discount_type"),
-                                    d["guest_category"])
-        return Response({**q.as_dict(), "problems": {**problems, **q.errors},
+        needed = S.approvals_needed(request.user, q.rate_type, ZERO if d["agreed_rate"] else d["discount_percent"],
+                                    d.get("discount_type"), d["guest_category"])
+        acc = d.get("account")
+        credit = C.position(acc, q.total_amount) if acc and not d["pay_at_desk"] else None
+        if credit and credit["over"] and not C.may_exceed(request.user, q.total_amount):
+            needed.append({"reason": C.reason(acc, credit)})
+        return Response({**q.as_dict(), "problems": {**problems, **q.errors}, "credit": credit,
+                         "agreed_percent": d["discount_percent"] if d["agreed_rate"] else None,
                          "approvals_needed": [n["reason"] for n in needed]})
 
     # -- make and change ----------------------------------------------------------------------
-    @transaction.atomic
     def create(self, request, *args, **kwargs):
-        s = BookingIn(data=request.data, context={"request": request})
-        s.is_valid(raise_exception=True)
-        d = s.validated_data
-        user = request.user
-        prop = d["property"]
-        _lock_property(prop.id)
-        _errors(S.check_stay(prop, d["check_in"], d["check_out"], d["room_map"], d.get("govt_grade"),
-                             rate_type=S.rate_type_for(d["guest_category"], d.get("govt_grade"))))
-        q = S.price(prop, d["check_in"], d["check_out"], d["room_map"], d["guest_category"], d["adults"],
-                    d["children"], d.get("meal_plan"), d["discount_percent"], d.get("govt_grade"))
-        _errors(q.errors)
-        guest = _guest_for(d["guest"], user)
-        if guest.is_blocked:
-            raise ValidationError({"guest": "This guest is on the block list. Ask head office."})
-        needed = S.approvals_needed(user, q.rate_type, d["discount_percent"], d.get("discount_type"),
-                                    d["guest_category"])
-        b = Booking(
-            property=prop, guest=guest, guest_category=d["guest_category"], source=d["source"],
-            account=d.get("account"), govt_grade=d.get("govt_grade"), requisition_ref=d.get("requisition_ref", ""),
-            ota_ref=d.get("ota_ref", ""), purpose=d.get("purpose", ""), special_requests=d.get("special_requests", ""),
-            check_in=d["check_in"], check_out=d["check_out"], adults=d["adults"], children=d["children"],
-            meal_plan=d.get("meal_plan"), discount_type=d.get("discount_type"),
-            discount_percent=d["discount_percent"],
-            status=Booking.Status.PENDING if needed else Booking.Status.CONFIRMED,
-            created_by=user, updated_by=user,
-        )
-        for f in ("room_amount", "discount_amount", "extra_amount", "meal_amount", "tax_amount", "total_amount"):
-            setattr(b, f, getattr(q, f))
-        b.rate_type = q.rate_type
-        b.commission_amount = S.commission_for(b.source, q)
-        b.save()
-        BookingRoom.objects.bulk_create([
-            BookingRoom(booking=b, room_category_id=ln["room_category"], rate=ln["rate"], net_rate=ln["net_rate"],
-                        night_rates=ln["nights"])
-            for ln in q.lines
-        ])
-        S.create_approvals(b, user, needed)
-        adv = d.get("advance")
-        if adv:
-            B.record_payment(b, adv.get("kind", "PAYMENT"), adv["amount"], adv["mode"], user,
-                             reference=adv.get("reference", ""), note="Advance with the booking")
-        return Response(booking_detail(b, user), status=status.HTTP_201_CREATED)
+        b = create_booking(request.data, request)
+        return Response(booking_detail(b, request.user), status=status.HTTP_201_CREATED)
 
     @extend_schema(request=ModifyIn, responses=OpenApiTypes.OBJECT)
     @transaction.atomic
@@ -501,7 +602,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
                                              f"{b.source.name}, and the change then arrives here by itself."})
         if stay_changed:
             _errors(S.check_stay(b.property, ci, co, rooms, b.govt_grade, exclude_booking=b, rate_type=b.rate_type,
-                                 allow_past=ci == b.check_in))
+                                 allow_past=ci == b.check_in, officers=1 + b.members.count()))
             q = S.price(b.property, ci, co, rooms, b.guest_category, d.get("adults", b.adults),
                         d.get("children", b.children), d.get("meal_plan", b.meal_plan), b.discount_percent,
                         b.govt_grade)
@@ -516,13 +617,45 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
                 setattr(b, f, d[f])
         if d.get("guest"):
             g = b.guest
+            G.check_identity(g, d["guest"], user)
             for k, v in d["guest"].items():
                 setattr(g, k, v)
             g.updated_by = user
             g.save()
         b.updated_by = user
         b.save()
+        if "mobile" in d.get("guest", {}):
+            G.check_booking(b, user)
+        if stay_changed:
+            C.check_booking(b, user)
         return Response(booking_detail(b, user))
+
+    @extend_schema(request=OpenApiTypes.OBJECT, responses=OpenApiTypes.OBJECT)
+    @action(detail=True, methods=["post"])
+    @transaction.atomic
+    def members(self, request, pk=None):
+        b = self.get_object()
+        if "members" not in _actions(request.user, b):
+            raise ValidationError({"detail": "Names can be changed until the group checks out."})
+        s = MemberIn(data=request.data.get("members"), many=True)
+        s.is_valid(raise_exception=True)
+        if len(s.validated_data) + 1 > b.adults + b.children:
+            raise ValidationError({"members": f"The booking is for {b.adults + b.children} people, with the leader. "
+                                              "Change the number of guests first."})
+        _set_members(b, s.validated_data)
+        return Response(booking_detail(b, request.user))
+
+    @extend_schema(responses={(200, "application/pdf"): OpenApiTypes.BINARY})
+    @action(detail=True, methods=["get"])
+    def letter(self, request, pk=None):
+        from apps.corporate.pdf import allotment_letter
+
+        b = self.get_object()
+        if not has_letter(b):
+            raise ValidationError({"detail": "A letter is made once an official booking is confirmed."})
+        r = HttpResponse(allotment_letter(b), content_type="application/pdf")
+        r["Content-Disposition"] = f'inline; filename="Allotment-{b.booking_no}.pdf"'
+        return r
 
     # -- life cycle ---------------------------------------------------------------------------
     def _desk(self, request):
@@ -618,13 +751,21 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
             # The security deposit pays what is left of the bill; the rest goes back to the guest.
             B.return_deposit(b, user, adjust=request.data.get("deposit", "adjust") != "return")
         if b.balance > B.SETTLED:
+            if b.pay_at_desk:
+                raise ValidationError({"payment": f"This booking is to be paid at the guest house. Collect the balance "
+                                                  f"of Rs {b.balance:,.2f} before check-out."})
             if not b.account_id:
                 raise ValidationError({"payment": f"Collect the balance of Rs {b.balance:,.2f} before check-out, "
                                                   "or bill it to a department or company account."})
             acc = b.account
             if acc.credit_limit:
                 owed = B.account_outstanding(acc)
-                if owed + b.balance > acc.credit_limit:
+                agreed = C.approved_amount(b)  # head office already allowed this much above the limit
+                if owed + b.balance > acc.credit_limit and b.balance > agreed:
+                    if agreed:
+                        raise ValidationError({"payment": f"Head office approved credit of Rs {agreed:,.0f} for this "
+                                                          f"booking. Collect at least Rs {b.balance - agreed:,.2f} "
+                                                          "now."})
                     raise ValidationError({"payment": f"{acc.name} already owes Rs {owed:,.0f}; this bill takes it "
                                                       f"over its credit limit of Rs {acc.credit_limit:,.0f}. Collect "
                                                       "payment, or ask Accounts to raise the limit."})

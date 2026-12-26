@@ -75,14 +75,14 @@ ROLE_PERMISSIONS = {
            "REPORTS": F, "PROPERTIES": V, "MASTERS": V},
     "HOA": {**_OPS, "CORPORATE": F, "CHANNELS": F, "ACCOUNTS": F, "MASTERS": F, "USERS": V},
     "ACC": {"DASHBOARD": V, "APPROVALS": F, "BOOKINGS": V, "CORPORATE": F, "FRONTDESK": V, "NIGHTAUDIT": V,
-            "REPORTS": F, "ACCOUNTS": F, "PROPERTIES": V, "MASTERS": V},
+            "REPORTS": F, "FEEDBACK": V, "ACCOUNTS": F, "PROPERTIES": V, "MASTERS": V},
     "PC": {"DASHBOARD": V, "APPROVALS": F, "BOOKINGS": F, "CORPORATE": F, "GUESTS": F, "REPORTS": V,
            "PROPERTIES": V},
     "RC": {"DASHBOARD": V, "BOOKINGS": F, "GUESTS": F, "RATES": V, "PROPERTIES": V},
     "CLM": {**_OPS, "CORPORATE": V, "CHANNELS": V, "ACCOUNTS": V, "MASTERS": V},
     "PM": {**_OPS, "CORPORATE": V, "ACCOUNTS": V, "MASTERS": V},
     "FD": {"DASHBOARD": V, "BOOKINGS": F, "FRONTDESK": F, "HOUSEKEEPING": V, "RESTAURANT": F, "GUESTS": F,
-           "PROPERTIES": V},
+           "FEEDBACK": V, "PROPERTIES": V},
     "HK": {"HOUSEKEEPING": F},
     "HKS": {"HOUSEKEEPING": F, "BOOKINGS": V, "PROPERTIES": V},
     "RST": {"RESTAURANT": F},
@@ -129,7 +129,12 @@ APPROVAL_LIMITS = [("DISCOUNT", "PM", None, 10, False), ("DISCOUNT", "CLM", None
                    ("DISCOUNT", "HOA", None, 40, True), ("REFUND", "PM", 5000, None, False),
                    ("REFUND", "CLM", 25000, None, False), ("REFUND", "HOA", None, None, True),
                    ("RATE", "PM", None, 15, False), ("RATE", "CLM", None, 15, False), ("GOVT", "PC", None, None, False),
-                   ("GOVT", "SR", None, None, False)]
+                   ("GOVT", "SR", None, None, False), ("CREDIT", "HOA", None, None, False),
+                   ("BLOCKED", "HOA", None, None, False)]
+
+# Why a guest is put on the block list: code, name.
+BLOCK_REASONS = [("NONPAY", "Non-payment"), ("MISCONDUCT", "Misconduct"), ("DAMAGE", "Damage to property"),
+                 ("FRAUD", "Fake or wrong ID"), ("OTHER", "Other")]
 
 BOOKING_SOURCES = [
     # code, name, type, commission, collects payment, colour
@@ -150,6 +155,15 @@ GUEST_CATEGORIES = [("GOVT_DUTY", "Govt on duty", True, True, "govt"),
                     ("FOREIGN", "Foreign national", True, False, "public"),
                     ("SENIOR", "Senior citizen", True, False, "public"),
                     ("STAFF", "Staff", True, False, "free")]
+
+FEEDBACK_SETTINGS = [
+    # key, value, description
+    ("feedback_message", "Namaste {guest}, thank you for staying at {place}. Please tell us how it was, it takes one "
+                         "minute: {link}", "Message that asks a guest for feedback. Keep {link}; {guest} and {place} "
+                                           "are filled in"),
+    ("public_web_address", "", "Web address guests can open, e.g. https://stayhub.example.gov.in. Empty = the "
+                               "address staff use"),
+]
 
 NIGHT_AUDIT_SETTINGS = [
     ("night_audit_from", "21:00", "Earliest time a guest house can close the day on the day itself"),
