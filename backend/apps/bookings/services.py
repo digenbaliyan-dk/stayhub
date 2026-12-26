@@ -254,8 +254,13 @@ def booking_rule(prop) -> BookingRule | None:
 
 
 def check_stay(prop, check_in, check_out, rooms: dict[int, int], govt_grade=None, today=None,
-               exclude_booking=None, allow_past=False, rate_type: str = "public") -> dict:
-    """Return problems with the stay as {field: message}; empty when it can be booked."""
+               exclude_booking=None, allow_past=False, rate_type: str = "public", officers: int = 1) -> dict:
+    """
+    Return problems with the stay as {field: message}; empty when it can be booked.
+
+    ``officers`` is the number of people named in a group. A grade's room limit is per officer,
+    so a party of 5 named officers may have 5 times as many rooms as one.
+    """
     today = today or timezone.localdate()
     errors = {}
     if not prop.is_active or not prop.open_for_booking:
@@ -283,8 +288,9 @@ def check_stay(prop, check_in, check_out, rooms: dict[int, int], govt_grade=None
                 govt_grade.allowed_room_categories.values_list("short_name", flat=True)) + "."
         if n > govt_grade.max_nights:
             errors["check_out"] = f"{govt_grade.name} may stay up to {govt_grade.max_nights} nights."
-        if sum(rooms.values()) > govt_grade.max_rooms:
-            errors["rooms"] = f"{govt_grade.name} may book up to {govt_grade.max_rooms} room(s)."
+        if sum(rooms.values()) > govt_grade.max_rooms * max(1, officers):
+            errors["rooms"] = (f"{govt_grade.name} may book up to {govt_grade.max_rooms} room(s) for each officer. "
+                               "For a group, enter the names of the others.")
     free = availability(prop, check_in, check_out, exclude_booking, govt=is_govt_rate(rate_type), today=today)
     short = []
     for cat_id, qty in rooms.items():

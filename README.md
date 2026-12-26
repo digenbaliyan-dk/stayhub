@@ -28,14 +28,17 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Room calendar and govt quota** | A room-by-night chart per guest house (click to book or open a booking), and rooms the Super admin keeps for govt bookings. |
 | **Front desk & billing** | The guest folio: room nights go on it at check-in, the desk adds food, laundry, taxi and other charges, each with its own GST from the tax masters. Payments (cash, card, UPI, cheque, bank), refundable security deposits, refunds (with approval above the role's limit) and an online-payment placeholder that uses the guest house's own gateway or the central one. Every payment gets a receipt number. |
 | **GST invoices** | At check-out a numbered tax invoice (e.g. `INV/SUKHAT/00012`, within GST's 16-character limit) is made for the guest or for the department / company on the booking, with a printable PDF. Accounts cancels a wrong invoice with a credit note. |
-| **Department credit** | What each department or company owes, aged 0-30 / 31-60 / 61-90 / 90+ days, credit limits checked at check-out, and their payments shared over their bills. |
+| **Department credit** | What each department or company owes, aged 0-30 / 31-60 / 61-90 / 90+ days, credit limits, and their payments shared over their bills. |
 | **Daily cash report** | Money in and out of a guest house for one day, by payment mode and by cashier, plus the invoices and GST of the day. Printable. |
 | **Housekeeping** | A room status board (dirty, clean, inspected, occupied, out of order) driven by check-out and check-in, daily cleaning tasks shared among attendants, a phone screen where staff start and finish rooms, supervisor inspection, maintenance tickets and guest complaints that take a room off sale until fixed, a linen and amenities log, and a lost & found register. |
 | **Restaurant** | Food orders for tables, room service and takeaway; kitchen tickets (KOT) on a kitchen screen or slip printer; numbered GST bills with split payment; orders added to the guest's room bill or covered by their meal plan; a standard menu with each guest house's own prices and dishes; the day's sales. |
 | **Night audit** | Closing the day at each guest house: guests who did not come or did not leave, open restaurant orders, the day's figures, a cash count by notes, a day-end report (PDF), and a list for head office of who is late. |
 | **Rates & inventory** | A price calendar per guest house, price changes for chosen nights (percent or fixed), limits with approval, seasons, meal prices, the extra percent on each booking site, minimum stay and stop-sell rules, and a history of who changed what. |
 | **OTA channels (test mode)** | Room mapping for MakeMyTrip, Goibibo, Booking.com, Agoda and Expedia; rooms and prices worked out for each site after every booking or price change; bookings, changes and cancellations coming in, with a list of those that need attention. **It is not connected to a real site yet.** |
-| **Tests** | 125 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Reports & MIS** | A management overview (occupancy, ADR, RevPAR, revenue, commission, compared with the period before) and 13 reports, for any dates, cluster or guest house, as Excel or PDF. |
+| **Accounting files** | Double-entry files for Tally (XML) and the state accounts system (Excel, CSV), ledger names and head codes, a warning before the same days go out twice, and GSTR-1 working sheets. |
+| **Corporate & govt** | Letters asking for rooms from departments and companies, allotment and regret letters (PDF), group bookings with every name, accounts with contacts, credit limit and agreed discount, and a statement of account (PDF, Excel). |
+| **Tests** | 158 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -116,6 +119,10 @@ These are for trying the system. Before real use, the Super admin changes their 
 * Sign in as `pm.sukhatal`, open **Night audit**: yesterday is waiting to be closed. Mark the guest who never came as a no-show, add the night for the one who stayed on, count the cash and **Close**. Sign in as `ho.admin` and open **Night audit** to see which guest houses are late.
 * Sign in as `pm.sukhatal`, open **Rates & inventory → Change prices** and raise prices by 10% for a weekend: it applies at once. Try 25%: it needs a reason and waits. Sign in as `ho.admin` and approve it under **Approvals**.
 * As `ho.admin`, open **OTA channels → Test booking** and book a room as an Agoda guest. Open the booking, then let the guest add a night or cancel. Under **Messages** one booking failed because its room code is unknown.
+* As `accounts`, open **Reports & MIS**, choose *Last month* or one cluster, and download the **MIS report (PDF)**. Under **All reports** open *Department dues* and take the Excel file.
+* As `accounts`, open **Accounts & tax → Tally & state accounts**: read *Check first*, then make the files. Try the same days again: StayHub asks before it makes them twice.
+* As `protocol`, open **Corporate & govt**: two letters are waiting. Click **Allot rooms** on one, confirm, and open the **Allotment letter**. Click **Refuse** on the other and open its **Regret letter** under *Answered*.
+* As `ho.admin`, open **Approvals**: a booking for *Infotech Solutions* waits because it goes above the company's credit limit. Then open **Corporate & govt → Accounts → Infotech Solutions** to see what it owes and its statement.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -134,6 +141,7 @@ python manage.py seed_housekeeping
 python manage.py seed_restaurant
 python manage.py seed_night_audit
 python manage.py seed_channels
+python manage.py seed_corporate
 python manage.py runserver
 ```
 
@@ -222,8 +230,10 @@ stayhub/
 │   │   ├── tariffs/        6. seasons, meal plans, rate card, price changes, policies
 │   │   ├── finance/        7. GST, invoice series, payment modes, gateways, Tally mapping
 │   │   ├── restaurant/     menu, tables, food orders, kitchen tickets, restaurant bills
+│   │   ├── corporate/      room requests, letters, department and company accounts
 │   │   ├── nightaudit/     business date, day close, day-end report
 │   │   ├── channels/       9. booking sources, room mapping, sending to and receiving from OTAs
+│   │   ├── reports/        reports, GST return sheets, files for Tally and the state system
 │   │   └── system/         10. organisation profile, settings, integrations
 │   └── requirements.txt
 ├── frontend/               Next.js dashboard (src/app has one folder per screen)
@@ -421,6 +431,92 @@ Percent changes are rounded to the nearest Rs 10. Two changes at the same step n
 
 **To go live** you need an agreement with a channel manager company that covers the sites you sell on, its API key, and the hotel and room codes of each guest house. Then its connection is added in `backend/apps/channels/providers.py`, with an internet address where it can deliver bookings.
 
+## Reports & MIS
+
+![Reports overview](docs/screenshots/34-reports-overview.png)
+
+Choose the period and the place at the top; everyone sees only their own part of the organisation. **Overview** shows the main figures against the same number of days before, and **MIS report (PDF)** prints them. **All reports** has 13 reports, each with Excel and PDF:
+
+occupancy and revenue by guest house, cluster summary, daily figures, revenue by type, booking sites and commission, booking register, govt and complimentary stays, cancellations and refunds, money received, GST bill register, department dues, night audit and cash count, rate card.
+
+* **Occupancy** = room nights sold / room nights available (dormitory beds count as rooms). **ADR** = room revenue / nights sold. **RevPAR** = room revenue / nights available. Revenue is before GST.
+* Room revenue is the *booked* price of each night. The accounts use the *bills*, so the two differ while guests are still in house or have no invoice yet.
+
+![All reports](docs/screenshots/35-all-reports.png)
+
+## Tally, state accounts and GST return
+
+![Accounting files](docs/screenshots/36-accounting-files.png)
+
+Open **Accounts & tax**. Property and cluster managers can look; only head office Accounts (and head office admin) makes files.
+
+**First time**
+
+1. **Ledger names** tab: write each ledger as it is named in your Tally, and the state head codes. Cash has one ledger per guest house; tick the box to split others too.
+2. A department whose ledger has another name in Tally: set *Tally ledger name* on the account in Django admin (*Accounts*).
+3. Try the first file in a **test company** in Tally. The files follow Tally's published XML layout but have not been tried in a real Tally yet.
+
+**Every month**
+
+1. **Tally & state accounts** tab: choose the month and read **Check first** (guests without an invoice, days not closed, money kept from cancellations).
+2. **Ledgers (XML)**, then in TallyPrime *Import → Masters*, and choose to ignore ledgers it already has.
+3. **Entries (XML)**, then *Import → Transactions*. Tally lists anything it could not take under *Exceptions*.
+
+| In StayHub | In the books |
+|---|---|
+| Invoice, restaurant bill | Guest or department (debit); income by type, CGST, SGST (credit) |
+| Credit note | The same, reversed |
+| Payment, advance | Cash, UPI, card... (debit); guest or department (credit) |
+| Refund | Reversed |
+| Security deposit | A liability until it is returned or moved to the bill |
+
+StayHub keeps a list of files made. If the same days are chosen again it says who made them and whether anything changed since, and asks you to remove the earlier entries first.
+
+**State accounts system.** The department's file layout is not known yet, so the Excel and CSV files are a plain list: date, guest house, head code, head, debit, credit, details, plus a summary by head.
+
+**GST return** tab: working sheets for GSTR-1 (tables 4, 7, 8, 9B, 12 and 13) for your accountant to check. GST on advances (table 11), sales through booking sites (table 14) and corrections of earlier months are not worked out.
+
+![GST return](docs/screenshots/37-gst-return.png)
+
+**Not in the files:** booking site commission (enter the site's own invoice in Tally), cash sent to the bank, small cash expenses, and purchases. Money kept from a cancelled booking stays in the guests' ledger until Accounts decides on it.
+
+On a demo computer most past stays have no invoice, so the files show far more money received than income.
+
+## Corporate & govt
+
+![Room requests](docs/screenshots/38-corporate-requests.png)
+
+Open **Corporate & govt**. Protocol cell, State reservations, Accounts and head office work here; cluster and property managers see what concerns their own guest houses.
+
+**Room requests** are the letters in which a department or company asks for rooms.
+
+1. **Enter a letter**: the account, letter number and date, guest house, dates, rooms, the leader and the other people. No room is held yet.
+2. **Allot rooms**: check the free rooms and the price. You can give another guest house, other dates or other rooms than the letter asks for. This makes the booking, with the usual rules for govt rates and approval.
+3. Print the **Allotment letter**. It is ready once the booking is confirmed.
+4. Or **Refuse** with a reason, and print the **Regret letter**. **Withdrawn** is for a department that no longer needs the rooms.
+
+If an allotted booking is cancelled or rejected later, the letter goes back to *Waiting*.
+
+![Allotting rooms](docs/screenshots/39-allot-rooms.png)
+
+**Official bookings** lists every stay booked for an account. **Official booking** makes one without a letter. For officers on duty it still needs a letter or order number.
+
+* Write the other people one per line. The names can be corrected later on the booking.
+* **Who pays**: *Bill to the account, pay later* sends the bill to the office after the stay. *Pay at the guest house* takes the money at check-out, and the bill is still in the account's name.
+* The room limit of a govt grade counts for each officer named, so three officers may have three rooms.
+
+**Accounts** are the departments, companies and travel agents.
+
+![Account page](docs/screenshots/40-account.png)
+
+* **Credit used** = unpaid bills + stays booked but not billed yet, at every guest house. A booking that goes above the **credit limit** waits for head office under *Approvals*. A limit of 0 means no limit.
+* **Agreed discount** comes off the public rate by itself, with no approval. It is not used with govt rates.
+* **Govt grade** of an account is set by the Super admin only.
+* **Statement of account**: bills, credit notes and payments between two dates, with the balance after each. PDF or Excel. Advances for stays that are not billed yet are not in it.
+* **Bills & payment** records a cheque or transfer and shares it over the unpaid bills.
+
+**Not built:** attaching a scan of the letter, and sending letters by email. The wording of both letters is ours; change it in `backend/apps/corporate/pdf.py` if your office has a fixed text.
+
 ## Govt room quota
 
 ![Govt room quota](docs/screenshots/15-govt-quota.png)
@@ -438,10 +534,11 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 
 ## Next phases
 
-1. **Bookings follow-ups**: allotment letter and SMS on booking.
+1. **Guests, Feedback and Super admin screens**, and an SMS or email on booking.
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
 3. **Connect a real channel manager** (rates and the OTA screens are done, in test mode).
-4. **Reports and accounting exports** to Tally and the state accounts system.
+4. **State accounts system**: change the file to the department's own layout once it is known (`backend/apps/reports/state.py`).
+5. **Send the MIS report by email** every day, week or month (needs an email account to send from).
 
 ---
 
@@ -453,7 +550,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
 | "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
-| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping`, `python manage.py seed_restaurant`, `python manage.py seed_night_audit` and `python manage.py seed_channels`. |
+| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping`, `python manage.py seed_restaurant`, `python manage.py seed_night_audit`, `python manage.py seed_channels` and `python manage.py seed_corporate`. |
 | Dashboard shows 0% occupancy | No bookings yet. On a demo computer run `python manage.py seed_bookings` (start-backend.bat does this once by itself). Never on the live server. |
 | Port 8000 or 3000 already in use | Close the other program, or restart the computer. |
 

@@ -31,7 +31,7 @@ export default function ApprovalsPage() {
 
   return (
     <div>
-      <PageTitle title="Approvals" subtitle="Govt rates for bookers who are not govt-rate eligible, discounts above a role's limit, refunds and rate changes above a role's limit. Limits are in the Approval limit master; rights are set by the Super admin." />
+      <PageTitle title="Approvals" subtitle="Govt rates for bookers who are not govt-rate eligible, discounts, refunds and rate changes above a role's limit, and bookings above an account's credit limit. Limits are in the Approval limit master; rights are set by the Super admin." />
       <div className="mb-4 flex flex-wrap gap-1.5">
         {TABS.map((x) => (
           <button key={x.key} onClick={() => setTab(x.key)}

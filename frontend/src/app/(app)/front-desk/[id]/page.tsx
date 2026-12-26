@@ -144,7 +144,7 @@ export default function FolioPage() {
               )}
               {d.account_outstanding !== null && (
                 <p className="mt-2 rounded-xl bg-bg px-3 py-2 text-xs text-mute">
-                  Billed to <b className="text-ink">{d.account_name}</b>. It owes {inr2(d.account_outstanding)} on earlier bills
+                  Billed to <b className="text-ink">{d.account_name}</b>{d.pay_at_desk && ", to be paid here before check-out"}. It owes {inr2(d.account_outstanding)} on earlier bills
                   {Number(d.credit_limit) > 0 ? ` (credit limit ${inr2(d.credit_limit ?? 0)})` : ""}.
                 </p>
               )}
@@ -401,7 +401,7 @@ function CheckOutDialog({ d, onClose, onDone }: DialogProps) {
   const bal = Number(d.totals.balance);
   const held = Number(d.totals.deposit_held);
   const left = Math.max(0, bal - held);
-  const [amount, setAmount] = useState(left && !d.account ? left.toFixed(2) : "");
+  const [amount, setAmount] = useState(left && (!d.account || d.pay_at_desk) ? left.toFixed(2) : "");
   const [mode, setMode] = useState("");
   const [reference, setReference] = useState("");
   const [deposit, setDeposit] = useState("adjust");
@@ -420,7 +420,11 @@ function CheckOutDialog({ d, onClose, onDone }: DialogProps) {
             </Select>
           </Field>
         )}
-        {d.account && left > 0 && <p className="rounded-xl bg-bg px-3 py-2 text-sm">Anything not paid now is billed to <b>{d.account_name}</b>.</p>}
+        {d.account && left > 0 && (
+          <p className="rounded-xl bg-bg px-3 py-2 text-sm">
+            {d.pay_at_desk ? <>The bill is in the name of <b>{d.account_name}</b> and must be paid now.</> : <>Anything not paid now is billed to <b>{d.account_name}</b>.</>}
+          </p>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Collect now (₹)"><Input type="number" min={0} step="any" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>
           <ModePicker d={d} mode={mode} setMode={setMode} reference={reference} setReference={setReference} />

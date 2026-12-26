@@ -354,12 +354,13 @@ def issue_invoice(b: Booking, user, day: date | None = None) -> Invoice:
         buyer_gstin=acc.gstin if acc else "", guest_name=b.guest.full_name,
         stay=(f"Room{'s' if len(rooms) > 1 else ''} {', '.join(rooms)} · " if rooms else "")
         + f"{b.check_in:%d %b} to {b.check_out:%d %b %Y}",
-        due_date=day + timedelta(days=acc.payment_terms_days) if acc else None,
+        due_date=(day if b.pay_at_desk else day + timedelta(days=acc.payment_terms_days)) if acc else None,
         taxable_amount=sum((c.amount for c in charges), ZERO), cgst_amount=sum((c.cgst_amount for c in charges), ZERO),
         sgst_amount=sum((c.sgst_amount for c in charges), ZERO), total_amount=sum((c.total for c in charges), ZERO),
         created_by=user)
     InvoiceLine.objects.bulk_create([
-        InvoiceLine(invoice=inv, date=c.date, description=c.description, sac=c.sac, quantity=c.quantity, rate=c.rate,
+        InvoiceLine(invoice=inv, charge_head=c.charge_head, date=c.date, description=c.description, sac=c.sac,
+                    quantity=c.quantity, rate=c.rate,
                     taxable_amount=c.amount, cgst_percent=c.cgst_percent, cgst_amount=c.cgst_amount,
                     sgst_percent=c.sgst_percent, sgst_amount=c.sgst_amount, total=c.total)
         for c in charges])

@@ -61,6 +61,8 @@ INSTALLED_APPS = [
     "apps.housekeeping",
     "apps.restaurant",
     "apps.nightaudit",
+    "apps.reports",
+    "apps.corporate",
 ]
 
 MIDDLEWARE = [
@@ -163,6 +165,7 @@ SPECTACULAR_SETTINGS = {
 }
 
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS", "http://localhost:3000")
+CORS_EXPOSE_HEADERS = ["Content-Disposition"]  # the dashboard reads the name of a downloaded file from it
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

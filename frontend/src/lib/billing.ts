@@ -103,6 +103,7 @@ export type FolioAction =
 export type Folio = FolioRow & {
   guest: { full_name: string; mobile: string; email: string; address: string; city: string; designation: string };
   account: number | null;
+  pay_at_desk: boolean;
   guest_category_name: string;
   rate_type: "public" | "govt" | "free";
   adults: number;

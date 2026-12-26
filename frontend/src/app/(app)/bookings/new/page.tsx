@@ -20,7 +20,7 @@ type RoomType = { room_category: number; code: string; name: string; short_name:
 type Avail = { nights: number; rate_type: string; room_types: RoomType[] };
 type Quote = {
   room_amount: string; discount_amount: string; extra_amount: string; meal_amount: string; tax_amount: string; total_amount: string;
-  rate_type: "public" | "govt" | "free"; problems: Record<string, string>; approvals_needed: string[];
+  rate_type: "public" | "govt" | "free"; problems: Record<string, string>; approvals_needed: string[]; agreed_percent: number | null;
 };
 
 export default function NewBookingPage() {
@@ -44,7 +44,7 @@ function NewBooking() {
   const startOut = qOut && qOut > startIn ? qOut : addDays(startIn, 1);
   const [f, setF] = useState({
     property: params.get("property") ?? "", check_in: startIn, check_out: startOut, adults: 2, children: 0, guest_category: "", source: "",
-    meal_plan: "", discount_type: "", discount_percent: "", account: "", govt_grade: "", requisition_ref: "", ota_ref: "",
+    meal_plan: "", discount_type: "", discount_percent: "", account: "", govt_grade: "", requisition_ref: "", ota_ref: "", pay_at_desk: false,
     purpose: "", special_requests: "",
   });
   const [guest, setGuest] = useState({ full_name: "", mobile: "", email: "", city: "", designation: "", id_proof_type: "", id_proof_no: "" });
@@ -73,7 +73,7 @@ function NewBooking() {
     property: Number(property), check_in: f.check_in, check_out: f.check_out, rooms: roomList, adults: f.adults,
     children: f.children, guest_category: Number(guestCategory), meal_plan: Number(f.meal_plan) || null,
     discount_type: Number(f.discount_type) || null, discount_percent: f.discount_percent || "0",
-    govt_grade: isGovt ? Number(f.govt_grade) || null : null,
+    govt_grade: isGovt ? Number(f.govt_grade) || null : null, account: Number(f.account) || null, pay_at_desk: !!f.account && f.pay_at_desk,
   };
   const canPrice = !!stay.property && !!stay.guest_category && datesOk && stay.rooms.length > 0;
   const stayKey = canPrice ? JSON.stringify(stay) : "";
@@ -102,7 +102,7 @@ function NewBooking() {
     setSaving(true);
     setError(null);
     const body = {
-      ...stay, source: Number(source), account: Number(f.account) || null, requisition_ref: f.requisition_ref,
+      ...stay, source: Number(source), requisition_ref: f.requisition_ref,
       ota_ref: f.ota_ref, purpose: f.purpose, special_requests: f.special_requests,
       guest: { ...guest, id_proof_type: Number(guest.id_proof_type) || null },
       advance: Number(advance.amount) > 0 ? { amount: advance.amount, mode: Number(advance.mode), reference: advance.reference } : null,
@@ -229,6 +229,14 @@ function NewBooking() {
                   {o?.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
                 </Select>
               </Field>
+              {f.account && (
+                <Field label="Payment">
+                  <Select className="w-full" value={f.pay_at_desk ? "desk" : "credit"} onChange={(e) => setF({ ...f, pay_at_desk: e.target.value === "desk" })}>
+                    <option value="credit">Bill to the account, pay later</option>
+                    <option value="desk">Pay at the guest house</option>
+                  </Select>
+                </Field>
+              )}
               {isGovt && (
                 <>
                   <Field label="Govt grade" hint="Limits room type, nights and rooms.">
@@ -267,7 +275,7 @@ function NewBooking() {
               {quote && (
                 <>
                   <Row label="Rooms" value={quote.room_amount} />
-                  {Number(quote.discount_amount) > 0 && <Row label="Discount" value={`-${quote.discount_amount}`} />}
+                  {Number(quote.discount_amount) > 0 && <Row label={quote.agreed_percent ? `Agreed discount ${Number(quote.agreed_percent)}%` : "Discount"} value={`-${quote.discount_amount}`} />}
                   {Number(quote.extra_amount) > 0 && <Row label="Extra adults" value={quote.extra_amount} />}
                   {Number(quote.meal_amount) > 0 && <Row label="Meals" value={quote.meal_amount} />}
                   <Row label="GST" value={quote.tax_amount} />

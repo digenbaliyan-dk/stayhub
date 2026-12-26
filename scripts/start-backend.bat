@@ -11,5 +11,6 @@ python manage.py seed_housekeeping --if-empty
 python manage.py seed_restaurant --if-empty
 python manage.py seed_night_audit --if-empty
 python manage.py seed_channels --if-empty
+python manage.py seed_corporate --if-empty
 python manage.py runserver 8000
 pause
