@@ -207,7 +207,7 @@ function pick(d: Detail): Form {
 }
 
 function DetailsCard({ detail, canEdit, onSaved }: { detail: Detail; canEdit: boolean; onSaved: () => void }) {
-  const clusters = useApi<Page<Opt>>("/api/masters/org/cluster/");
+  const clusters = useApi<Page<Opt>>("/api/masters/org/cluster/?is_active=true");
   const districts = useApi<Page<Opt>>("/api/masters/geography/district/?page_size=100");
   const [f, setF] = useState<Form>(() => pick(detail));
   const [error, setError] = useState<string | null>(null);

@@ -1,10 +1,13 @@
 "use client";
 
+import { MustChangePassword } from "@/components/change-password";
 import { Shell } from "@/components/shell";
 import { AuthProvider, useAuth } from "@/lib/auth";
+import { useIdle } from "@/lib/idle";
 
 function Gate({ children }: { children: React.ReactNode }) {
-  const { me, loading, error, reload } = useAuth();
+  const { me, loading, error, reload, leaveIdle } = useAuth();
+  useIdle(me?.idle_minutes ?? 0, leaveIdle);
   if (loading || (!me && !error))
     return (
       <div className="grid min-h-screen place-items-center text-sm text-mute">
@@ -24,6 +27,7 @@ function Gate({ children }: { children: React.ReactNode }) {
         </div>
       </div>
     );
+  if (me?.password_due) return <MustChangePassword />;
   return <Shell>{children}</Shell>;
 }
 

@@ -68,9 +68,16 @@ class Account(MasterModel):
     discount_percent = models.DecimalField(max_digits=5, decimal_places=2, default=0)
     govt_grade = models.ForeignKey(GovtGrade, null=True, blank=True, on_delete=models.SET_NULL,
                                    help_text="Entitlement granted to this account by the Super admin.")
+    tally_ledger = models.CharField("Tally ledger name", max_length=120, blank=True,
+                                    help_text="If its ledger in Tally has another name. Empty = the name above.")
 
     EDIT_LEVEL = Level.HEAD_OFFICE
     MODULE = "CORPORATE"
+    # The Super admin alone decides who gets govt rates (0 = above every level).
+    FIELD_EDIT_LEVELS = {"govt_grade": 0}
+
+    class Meta(MasterModel.Meta):
+        verbose_name = "department or company account"
 
 
 class AccountContact(ActiveModel):

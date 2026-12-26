@@ -2,7 +2,7 @@
 
 import { ArrowRight, Building2, Lock, ShieldCheck, User } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +27,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // The server draws this page too and does not know the address, so it is read in the browser only.
+  const idle = useSyncExternalStore(() => () => {}, () => new URLSearchParams(window.location.search).has("idle"), () => false);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -123,6 +125,7 @@ export default function LoginPage() {
                 />
               </div>
             </label>
+            {idle && !error && <p className="rounded-lg bg-acc-soft px-3 py-2 text-sm text-acc">You were signed out because StayHub was not used for a while.</p>}
             {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
             <Button type="submit" size="lg" className="w-full" disabled={busy}>
               {busy ? "Signing in…" : "Sign in"} <ArrowRight className="h-4 w-4" />

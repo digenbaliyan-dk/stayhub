@@ -25,7 +25,7 @@ type Cat = { id: number; code: string; short_name: string; display_order: number
 export default function PropertiesPage() {
   const { me } = useAuth();
   const props = useApi<Page<Property>>("/api/properties/?page_size=200");
-  const clusters = useApi<Page<Cluster>>("/api/masters/org/cluster/");
+  const clusters = useApi<Page<Cluster>>("/api/masters/org/cluster/?is_active=true");
   const prc = useApi<Page<PRC>>("/api/masters/rooms/propertyroomcategory/?is_active=true&page_size=500");
   const cats = useApi<Page<Cat>>("/api/masters/rooms/roomcategory/");
   const [q, setQ] = useState("");

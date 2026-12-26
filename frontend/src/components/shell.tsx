@@ -1,11 +1,13 @@
 "use client";
 
-import { ChevronDown, LogOut, Menu, X } from "lucide-react";
+import { ChevronDown, KeyRound, LogOut, Menu, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
 
+import { ChangePasswordDialog } from "@/components/change-password";
 import { Icon } from "@/components/icon";
+import { Notice } from "@/components/tabs";
 import { useAuth } from "@/lib/auth";
 import type { MenuItem } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -79,6 +81,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const { me, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
+  const [password, setPassword] = useState(false);
+  const [pwDone, setPwDone] = useState(false);
   if (!me) return null;
   const initials = me.name.split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
@@ -138,6 +142,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   {me.govt_rate_eligible && <p className="mt-1 text-ok">Eligible for govt rates</p>}
                 </div>
                 <button
+                  onClick={() => { setUserMenu(false); setPwDone(false); setPassword(true); }}
+                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-ink hover:bg-bg"
+                >
+                  <KeyRound className="h-4 w-4" /> Change password
+                </button>
+                <button
                   onClick={logout}
                   className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-ink hover:bg-bg"
                 >
@@ -147,7 +157,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
             )}
           </div>
         </header>
-        <main className="px-4 py-6 md:px-8 md:py-8">{children}</main>
+        <main className="px-4 py-6 md:px-8 md:py-8">
+          <Notice note={pwDone ? { text: "Your password is changed.", bad: false } : null} onClose={() => setPwDone(false)} />
+          {children}
+        </main>
+        {password && <ChangePasswordDialog onClose={() => setPassword(false)} onDone={() => { setPassword(false); setPwDone(true); }} />}
       </div>
     </div>
   );

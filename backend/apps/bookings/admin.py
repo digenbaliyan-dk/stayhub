@@ -9,6 +9,7 @@ limited to the user's part of the organisation.
 from django.contrib import admin
 
 from apps.core.admin import StayHubAdmin
+from apps.core.scoping import is_super, scope_queryset
 
 from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota, Guest, Payment
 
@@ -58,10 +59,18 @@ class ApprovalRequestAdmin(ReadOnlyAdmin):
 
 
 @admin.register(Guest)
-class GuestAdmin(StayHubAdmin):
-    list_display = ("full_name", "mobile", "city", "is_blocked")
+class GuestAdmin(ReadOnlyAdmin):
+    """Look up only: the Guests screen checks who may block, and keeps a record. Shows guests who booked in scope."""
+
+    list_display = ("full_name", "mobile", "city", "is_vip", "is_blocked")
     search_fields = ("full_name", "mobile", "email")
-    list_filter = ("is_blocked",)
+    list_filter = ("is_vip", "is_blocked")
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        if is_super(request.user):
+            return qs
+        return qs.filter(pk__in=scope_queryset(Booking.objects.all(), request.user).values("guest"))
 
 
 @admin.register(GovtQuota)

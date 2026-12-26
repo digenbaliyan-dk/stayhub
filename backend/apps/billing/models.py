@@ -132,6 +132,8 @@ class Invoice(models.Model):
 
 class InvoiceLine(models.Model):
     invoice = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="lines")
+    charge_head = models.ForeignKey("finance.ChargeHead", null=True, blank=True, on_delete=models.PROTECT,
+                                    related_name="+", help_text="Decides the income ledger in the accounts.")
     date = models.DateField(null=True, blank=True)
     description = models.CharField(max_length=200)
     sac = models.CharField("SAC", max_length=10, blank=True)
