@@ -311,12 +311,15 @@ class Command(BaseCommand):
                            ("OTA", "Through OTA")])
         upsert(PaymentGateway, {"code": "CENTRAL"}, name="Central gateway (head office)", provider="razorpay",
                mode="central", key_reference="PAYMENT_GATEWAY_KEY")
-        for code, head in heads.items():
-            upsert(LedgerMapping, {"charge_head": head, "payment_mode": None}, tally_ledger=f"{head.name} Income",
-                   state_head_code="")
+        # Ledger names are kept once made: Accounts matches them to the names in Tally.
+        for head in heads.values():
+            LedgerMapping.objects.get_or_create(charge_head=head, defaults={
+                "tally_ledger": f"{head.name} Income", "tally_group": "Sales Accounts"})
+        groups = {"CASH": "Cash-in-Hand", "OTA": "Sundry Debtors", "BILLTO": "Sundry Debtors"}
         for code, mode in modes.items():
-            upsert(LedgerMapping, {"charge_head": None, "payment_mode": mode}, tally_ledger=f"{mode.name} Account",
-                   state_head_code="")
+            LedgerMapping.objects.get_or_create(payment_mode=mode, defaults={
+                "tally_ledger": f"{mode.name} Account", "tally_group": groups.get(code, "Bank Accounts"),
+                "per_property": code == "CASH"})
         # GST rule 46: an invoice number has at most 16 characters, unique in the financial year.
         # INV/SUKHAT/00001 = tax invoice, RCP receipt, CRN credit note, RFV refund voucher.
         for prop in self.props:

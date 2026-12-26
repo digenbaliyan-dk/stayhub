@@ -359,7 +359,8 @@ def issue_invoice(b: Booking, user, day: date | None = None) -> Invoice:
         sgst_amount=sum((c.sgst_amount for c in charges), ZERO), total_amount=sum((c.total for c in charges), ZERO),
         created_by=user)
     InvoiceLine.objects.bulk_create([
-        InvoiceLine(invoice=inv, date=c.date, description=c.description, sac=c.sac, quantity=c.quantity, rate=c.rate,
+        InvoiceLine(invoice=inv, charge_head=c.charge_head, date=c.date, description=c.description, sac=c.sac,
+                    quantity=c.quantity, rate=c.rate,
                     taxable_amount=c.amount, cgst_percent=c.cgst_percent, cgst_amount=c.cgst_amount,
                     sgst_percent=c.sgst_percent, sgst_amount=c.sgst_amount, total=c.total)
         for c in charges])
