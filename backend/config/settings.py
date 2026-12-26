@@ -99,8 +99,9 @@ WSGI_APPLICATION = "config.wsgi.application"
 # * Servers and Docker: set DATABASE_URL to PostgreSQL, for example
 #   postgres://stayhub:stayhub@localhost:5432/stayhub
 DATABASES = {
-    "default": dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
+    # "or": an empty DATABASE_URL, as in .env.example, also means SQLite.
+    "default": dj_database_url.parse(
+        os.environ.get("DATABASE_URL") or f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
         conn_max_age=60,
     )
 }

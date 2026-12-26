@@ -247,7 +247,12 @@ def extend_stay(b: Booking, new_check_out: date, user) -> None:
         setattr(b, f, getattr(b, f) + getattr(q, f))
     b.updated_by = user
     b.save()
-    B.post_stay_charges(b, user, nights=nights)
+    new = {ln["room_category"]: ln["nights"] for ln in q.lines}
+    for ln in b.rooms.all():  # the added nights at today's price; the booked nights keep theirs
+        ln.night_rates = {**{n.isoformat(): str(ln.rate_on(n)) for n in BS.nights_between(b.check_in, nights[0])},
+                          **new[ln.room_category_id]}
+        ln.save(update_fields=["night_rates"])
+    B.post_stay_charges(b, user, nights=nights, quote=q)
 
 
 # The day's figures --------------------------------------------------------------------------------------

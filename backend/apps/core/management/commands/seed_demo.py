@@ -360,7 +360,7 @@ class Command(BaseCommand):
             GeneralSetting.objects.get_or_create(key=key, defaults={"value": value, "value_type": "time",
                                                                     "description": desc})
         for kind in ["sms", "whatsapp", "email", "tally", "state_accounts", "channel_manager"]:
-            upsert(IntegrationSetting, {"kind": kind}, is_active=False)
+            IntegrationSetting.objects.get_or_create(kind=kind, defaults={"is_active": False})
         for code, name, typ in [("INV-EN", "Tax invoice", "invoice"), ("RCP-EN", "Receipt", "receipt"),
                                 ("ALLOT-EN", "Allotment letter", "allotment"), ("GRC-EN", "Guest registration card",
                                                                                  "grc"),

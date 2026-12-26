@@ -18,7 +18,8 @@ from django.utils import timezone
 from apps.core.scoping import FULL, is_super, module_access, scope_queryset, user_level
 from apps.finance.models import TaxRule
 from apps.rooms.models import PropertyRoomCategory, RoomCategory
-from apps.tariffs.models import BookingRule, CancellationPolicy, CancellationReason, ExtraBedPolicy, Tariff
+from apps.tariffs.models import BookingRule, CancellationPolicy, CancellationReason, ExtraBedPolicy
+from apps.tariffs.services import RateBook, meal_price
 from apps.users.models import ApprovalLimit, ApprovalType
 
 from .models import ApprovalRequest, Booking, BookingRoom, GovtQuota
@@ -85,6 +86,19 @@ def active_quotas(prop) -> dict[int, list]:
     return out
 
 
+def free_by_night(prop, start: date, end: date, exclude_booking=None, today=None) -> dict[int, dict[date, tuple]]:
+    """Per room category and night: (rooms not taken, how many of those are kept for govt)."""
+    today = today or timezone.localdate()
+    held, govt_held = night_counts(prop, start, end, exclude_booking)
+    blocked = blocked_counts(prop, start, end, today)
+    quotas = active_quotas(prop)
+    return {cat_id: {d: (count - held[cat_id][d] - blocked[cat_id][d],
+                         max(0, quota_rooms(quotas[cat_id], d, today) - govt_held[cat_id][d]))
+                     for d in nights_between(start, end)}
+            for cat_id, count in PropertyRoomCategory.objects.filter(property=prop, is_active=True, count__gt=0)
+            .values_list("room_category", "count")}
+
+
 def availability(prop, check_in: date, check_out: date, exclude_booking=None, govt: bool = False,
                  today=None) -> dict[int, dict]:
     """
@@ -104,16 +118,13 @@ def availability(prop, check_in: date, check_out: date, exclude_booking=None, go
         p.room_category_id: p for p in PropertyRoomCategory.objects.filter(property=prop, is_active=True, count__gt=0)
         .select_related("room_category")
     }
-    held, govt_held = night_counts(prop, check_in, check_out, exclude_booking)
-    blocked = blocked_counts(prop, check_in, check_out, today)
+    by_night = free_by_night(prop, check_in, check_out, exclude_booking, today)
     quotas = active_quotas(prop)
     out = {}
     for cat_id, prc in inventory.items():
         free_all = free_public = prc.count
         kept = 0
-        for d in nights_between(check_in, check_out):
-            left = prc.count - held[cat_id][d] - blocked[cat_id][d]
-            reserve = max(0, quota_rooms(quotas[cat_id], d, today) - govt_held[cat_id][d])
+        for left, reserve in by_night[cat_id].values():
             free_all = min(free_all, left)
             if left - reserve < free_public:
                 free_public, kept = left - reserve, min(reserve, max(0, left))
@@ -133,29 +144,6 @@ def rate_type_for(guest_category, govt_grade=None) -> str:
     if govt_grade is not None and govt_grade.rate_type == "free":
         return "free"
     return guest_category.tariff_basis
-
-
-def _tariffs(prop, room_category, guest_category, rate_type) -> list[Tariff]:
-    """Rate card rows that may apply, best match first (this guest category, then same rate type, then any)."""
-    rows = list(Tariff.objects.filter(property=prop, room_category=room_category, is_active=True)
-                .select_related("guest_category", "season"))
-
-    def rank(t):
-        if t.guest_category_id == guest_category.id:
-            return 0
-        if t.guest_category_id and t.guest_category.tariff_basis == rate_type:
-            return 1
-        if t.guest_category_id is None:
-            return 2
-        if t.guest_category_id and t.guest_category.tariff_basis == "public":
-            return 3
-        return 9
-
-    for t in rows:
-        t.match_rank = rank(t)
-    rows = [t for t in rows if t.match_rank < 9]
-    rows.sort(key=lambda t: t.match_rank)
-    return rows
 
 
 def tax_for(amount_per_night: Decimal, charge_type: str) -> Decimal:
@@ -190,7 +178,7 @@ def price(prop, check_in, check_out, rooms: dict[int, int], guest_category, adul
     """
     Work out the bill for a stay. ``rooms`` maps room category id -> how many rooms (beds for a dorm).
 
-    Room rate per night comes from the rate card. Govt and public guests get their own rows;
+    Room rate per night comes from the rate card and any rate change for that night. Govt and public guests get their own rows;
     a complimentary stay is free. Extra adults beyond the rooms' occupancy pay the rate card's
     extra-adult charge. Meals are per person per night. GST comes from the Tax rule master.
     """
@@ -201,20 +189,22 @@ def price(prop, check_in, check_out, rooms: dict[int, int], guest_category, adul
     capacity = 0
     room_tax = ZERO
     extra_rate = ZERO
+    book = RateBook(prop, check_in, check_out)
     for cat_id, qty in rooms.items():
         cat = cats.get(cat_id)
         if cat is None or qty <= 0:
             continue
         capacity += (1 if cat.sold_per_bed else cat.max_occupancy) * qty
-        tariffs = _tariffs(prop, cat, guest_category, q.rate_type)
         total = ZERO
         tax = ZERO
+        by_night = {}
         for night in nights:
-            t = _pick(tariffs, night)
+            t = book.night(cat_id, guest_category, q.rate_type, night)
             if t is None:
                 q.errors["rooms"] = f"No rate is set for {cat.short_name} at this guest house. Ask head office."
                 return q
-            r = ZERO if q.rate_type == "free" else t.base_rate
+            r = ZERO if q.rate_type == "free" else t.rate
+            by_night[night.isoformat()] = str(money(r))
             total += r
             extra_rate = max(extra_rate, ZERO if q.rate_type == "free" else t.extra_adult)
             net_night = money(r * (100 - discount_percent) / 100)
@@ -223,7 +213,7 @@ def price(prop, check_in, check_out, rooms: dict[int, int], guest_category, adul
         net = money(avg * (100 - discount_percent) / 100)
         for _ in range(qty):
             q.lines.append({"room_category": cat.id, "code": cat.code, "name": cat.short_name, "rate": avg,
-                            "net_rate": net})
+                            "net_rate": net, "nights": by_night})
         q.room_amount += total * qty
         room_tax += tax * qty
     q.discount_amount = money(q.room_amount * discount_percent / 100)
@@ -239,30 +229,24 @@ def price(prop, check_in, check_out, rooms: dict[int, int], guest_category, adul
     room_tax += money(q.extra_amount * tax_for(extra_rate, "room") / 100) if extra_rate else ZERO
 
     if meal_plan is not None and q.rate_type != "free":
-        persons = adults + children
-        q.meal_amount = money(meal_plan.price_per_person * persons * len(nights))
+        per_person, offered = meal_price(prop, meal_plan, rooms)
+        if not offered:
+            q.errors["meal_plan"] = f"{meal_plan.name} is not offered here for these rooms."
+        q.meal_amount = money(per_person * (adults + children) * len(nights))
     meal_tax = money(q.meal_amount * tax_for(q.meal_amount, "food") / 100) if q.meal_amount else ZERO
     q.tax_amount = money(room_tax + meal_tax)
     q.total_amount = money(q.room_amount - q.discount_amount + q.extra_amount + q.meal_amount + q.tax_amount)
     return q
 
 
-def _pick(tariffs, night):
-    """Among the best-matching rows, a season row covering the night wins over the all-year row."""
-    if not tariffs:
-        return None
-    best = [t for t in tariffs if t.match_rank == tariffs[0].match_rank]
-    for t in best:
-        if t.season_id and t.season.start_date <= night <= t.season.end_date:
-            return t
-    for t in best:
-        if not t.season_id:
-            return t
-    # Only season rows at this rank and none covers the night: try the next-best rows.
-    return _pick(tariffs[len(best):], night)
-
-
 # Rules ---------------------------------------------------------------------------------------
+
+def commission_for(source, q) -> Decimal | None:
+    """What the booking site keeps on this quote (None for direct bookings)."""
+    if source.channel_type != "ota":
+        return None
+    return money((q.room_amount - q.discount_amount + q.extra_amount + q.meal_amount) * source.commission_percent / 100)
+
 
 def booking_rule(prop) -> BookingRule | None:
     return (BookingRule.objects.filter(Q(property=prop) | Q(property=None), is_active=True)

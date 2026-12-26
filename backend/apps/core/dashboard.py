@@ -22,6 +22,7 @@ from rest_framework.response import Response
 from apps.bookings.models import ApprovalRequest, Booking, BookingRoom
 from apps.channels.models import BookingSource
 from apps.org.models import Property
+from apps.tariffs.models import RateChange
 from apps.rooms.models import PropertyRoomCategory
 
 from .scoping import scope_queryset
@@ -97,6 +98,7 @@ def dashboard_summary(request):
     departures = bookings.filter(check_out=today, status__in=[st.CHECKED_IN, st.CHECKED_OUT]).count()
     pending = scope_queryset(ApprovalRequest.objects.filter(status=ApprovalRequest.Status.PENDING),
                              request.user).count()
+    pending += scope_queryset(RateChange.objects.filter(status=RateChange.Status.PENDING), request.user).count()
     # Rooms out of order tonight (maintenance tickets) and rooms waiting for housekeeping.
     from apps.housekeeping.models import MaintenanceTicket
     from apps.rooms.models import Room

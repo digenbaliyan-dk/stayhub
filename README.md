@@ -33,7 +33,9 @@ This is the **first skeleton**. It has the foundations (database tables, logins,
 | **Housekeeping** | A room status board (dirty, clean, inspected, occupied, out of order) driven by check-out and check-in, daily cleaning tasks shared among attendants, a phone screen where staff start and finish rooms, supervisor inspection, maintenance tickets and guest complaints that take a room off sale until fixed, a linen and amenities log, and a lost & found register. |
 | **Restaurant** | Food orders for tables, room service and takeaway; kitchen tickets (KOT) on a kitchen screen or slip printer; numbered GST bills with split payment; orders added to the guest's room bill or covered by their meal plan; a standard menu with each guest house's own prices and dishes; the day's sales. |
 | **Night audit** | Closing the day at each guest house: guests who did not come or did not leave, open restaurant orders, the day's figures, a cash count by notes, a day-end report (PDF), and a list for head office of who is late. |
-| **Tests** | 97 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
+| **Rates & inventory** | A price calendar per guest house, price changes for chosen nights (percent or fixed), limits with approval, seasons, meal prices, the extra percent on each booking site, minimum stay and stop-sell rules, and a history of who changed what. |
+| **OTA channels (test mode)** | Room mapping for MakeMyTrip, Goibibo, Booking.com, Agoda and Expedia; rooms and prices worked out for each site after every booking or price change; bookings, changes and cancellations coming in, with a list of those that need attention. **It is not connected to a real site yet.** |
+| **Tests** | 125 automatic checks that the access rules, bookings and these screens work (`python manage.py test`). |
 
 The dashboard's occupancy, revenue, arrivals, departures and channel figures come from real bookings. The demo set-up loads about 14,000 made-up bookings (last 30 days and next 3 weeks) so the charts have something to show.
 
@@ -112,6 +114,8 @@ These are for trying the system. Before real use, the Super admin changes their 
 * As `hks.sukhatal`, click a clean room on the **Room board**, **Report problem**, tick *Room out of order*. The room calendar now shows it striped red, the room type has one fewer free room on those nights, and check-in refuses it. Mark the ticket **Fixed**: the room becomes dirty with a "clean after repair" task.
 * Sign in as `rs.sukhatal`: tap a free table, add dishes, **Send to kitchen**. Open **Kitchen** and move the ticket along. Back at the table, **Bill and close** and take payment, or add it to a guest's room bill. As `fd.sukhatal` the order is on that guest's folio.
 * Sign in as `pm.sukhatal`, open **Night audit**: yesterday is waiting to be closed. Mark the guest who never came as a no-show, add the night for the one who stayed on, count the cash and **Close**. Sign in as `ho.admin` and open **Night audit** to see which guest houses are late.
+* Sign in as `pm.sukhatal`, open **Rates & inventory → Change prices** and raise prices by 10% for a weekend: it applies at once. Try 25%: it needs a reason and waits. Sign in as `ho.admin` and approve it under **Approvals**.
+* As `ho.admin`, open **OTA channels → Test booking** and book a room as an Agoda guest. Open the booking, then let the guest add a night or cancel. Under **Messages** one booking failed because its room code is unknown.
 * Open **Masters** in the menu and click *Tariffs (rate card)*: a cluster manager sees only their cluster's rates.
 * Open **Django admin** at <http://localhost:8000/admin/> (sign in as `superadmin`) to add or edit any other master.
 * Open the **API docs** at <http://localhost:8000/api/docs/>.
@@ -129,6 +133,7 @@ python manage.py seed_bookings
 python manage.py seed_housekeeping
 python manage.py seed_restaurant
 python manage.py seed_night_audit
+python manage.py seed_channels
 python manage.py runserver
 ```
 
@@ -214,11 +219,11 @@ stayhub/
 │   │   ├── users/          3. users, roles, permissions, approvals
 │   │   ├── rooms/          4. room categories, rooms, amenities, housekeeping task types
 │   │   ├── guests/         5. guest categories, govt entitlement, accounts
-│   │   ├── tariffs/        6. seasons, meal plans, rate card, policies
+│   │   ├── tariffs/        6. seasons, meal plans, rate card, price changes, policies
 │   │   ├── finance/        7. GST, invoice series, payment modes, gateways, Tally mapping
 │   │   ├── restaurant/     menu, tables, food orders, kitchen tickets, restaurant bills
 │   │   ├── nightaudit/     business date, day close, day-end report
-│   │   ├── channels/       9. OTA and govt booking sources, notifications
+│   │   ├── channels/       9. booking sources, room mapping, sending to and receiving from OTAs
 │   │   └── system/         10. organisation profile, settings, integrations
 │   └── requirements.txt
 ├── frontend/               Next.js dashboard (src/app has one folder per screen)
@@ -380,6 +385,42 @@ The Super admin can change 9 pm and 6 am in Django admin under *General settings
 
 ![All guest houses](docs/screenshots/29-night-audit-overview.png)
 
+## Rates & inventory
+
+![Price calendar](docs/screenshots/30-price-calendar.png)
+
+**How the price of a night is made**
+
+1. **Rate card**: the season price if the night is in a season and the guest house has one, otherwise the all-year price. Only head office changes it.
+2. **Head office change**: the latest one that covers the night, as a percent or a fixed price.
+3. **Guest house or cluster change**: the latest one, always a percent, on top of step 2.
+
+Percent changes are rounded to the nearest Rs 10. Two changes at the same step never add up: the latest wins. Only head office changes govt rates.
+
+**Limits.** A property manager or cluster manager may go 15% up or down alone (*Approval limit* master, type *Rate*). More than that needs a reason and waits on the **Approvals** page. **Show new prices** lists old and new prices before anything is saved, and warns when a room moves into a higher GST slab.
+
+![Change prices](docs/screenshots/31-change-prices.png)
+
+**Guests who have booked keep their price.** Each booking stores the price of every night. Later price changes do not touch it. A night added later costs that day's price.
+
+**Booking sites tab.** Head office sets an extra percent per site to help cover its commission. Rules can stop sales, ask for a minimum stay or keep rooms back. They apply to booking sites only, never to the front desk.
+
+## OTA channels
+
+![OTA channels](docs/screenshots/32-ota-channels.png)
+
+> **Test mode.** Nothing is sent to MakeMyTrip or any other real site, and no real booking can arrive. The screens, room mapping and rules are ready, and a built-in test site stands in for the real ones.
+
+* **Room mapping** links each room type and meal plan to the hotel, room and rate codes of a site. A room without codes is not sold there. The demo codes are made up.
+* **What a site is sent:** rooms left on each night (without the govt quota), price and rules. Only what changed is sent. A large change goes out while the screen is open; on a server, run `python manage.py sync_channels` every few minutes too (`--all` checks everything again).
+* **Bookings from a site** are saved with the site's reference and price, the money marked as paid through the OTA, and the commission. The same message twice does not make two bookings.
+* **Needs attention:** a booking for a room that is already full is accepted and flagged, because the guest already has a confirmation. A message with an unknown room code is kept: fix the mapping and click **Try again**.
+* **Dates and rooms** of an OTA booking are changed on the site, not at the desk, so both stay the same.
+
+![Room mapping](docs/screenshots/33-room-mapping.png)
+
+**To go live** you need an agreement with a channel manager company that covers the sites you sell on, its API key, and the hotel and room codes of each guest house. Then its connection is added in `backend/apps/channels/providers.py`, with an internet address where it can deliver bookings.
+
 ## Govt room quota
 
 ![Govt room quota](docs/screenshots/15-govt-quota.png)
@@ -399,7 +440,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 
 1. **Bookings follow-ups**: allotment letter and SMS on booking.
 2. **Front desk and billing**: folio with extra charges, GST invoice and receipt numbering, payment gateway (central or per guest house).
-3. **Rates and OTA channel manager** (housekeeping, the restaurant and the night audit are done).
+3. **Connect a real channel manager** (rates and the OTA screens are done, in test mode).
 4. **Reports and accounting exports** to Tally and the state accounts system.
 
 ---
@@ -412,7 +453,7 @@ The Super admin can keep rooms of a type at a guest house for govt bookings: ope
 | `'npm' is not recognized` | Install Node.js LTS, then open a new Command Prompt. |
 | Dashboard says "Cannot reach the StayHub server" | The backend window is closed. Start `start-backend.bat` again. |
 | "Wrong username or password" | Use a demo username and `StayHub@2026`. If you changed it, the Super admin can set a new one in **Users & rights**. If the Super admin forgot theirs, run `python manage.py create_superadmin` with the same username. |
-| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping` and `python manage.py seed_restaurant`. |
+| Start again with fresh demo data | Close both windows, delete `backend\db.sqlite3`, run `python manage.py migrate`, `python manage.py seed_demo`, `python manage.py seed_bookings`, `python manage.py seed_housekeeping`, `python manage.py seed_restaurant`, `python manage.py seed_night_audit` and `python manage.py seed_channels`. |
 | Dashboard shows 0% occupancy | No bookings yet. On a demo computer run `python manage.py seed_bookings` (start-backend.bat does this once by itself). Never on the live server. |
 | Port 8000 or 3000 already in use | Close the other program, or restart the computer. |
 

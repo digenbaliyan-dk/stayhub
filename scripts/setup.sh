@@ -13,6 +13,7 @@ python manage.py seed_bookings --if-empty
 python manage.py seed_housekeeping --if-empty
 python manage.py seed_restaurant --if-empty
 python manage.py seed_night_audit --if-empty
+python manage.py seed_channels --if-empty
 cd ../frontend
 npm install
 echo

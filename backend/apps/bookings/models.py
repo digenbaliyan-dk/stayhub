@@ -80,6 +80,9 @@ class Booking(AuditModel):
     govt_grade = models.ForeignKey("guests.GovtGrade", null=True, blank=True, on_delete=models.PROTECT)
     requisition_ref = models.CharField("Requisition / letter no.", max_length=80, blank=True)
     ota_ref = models.CharField("OTA booking reference", max_length=60, blank=True)
+    from_channel = models.BooleanField(default=False, help_text="Sent by the booking site itself, at the site's price.")
+    commission_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True,
+                                            help_text="What the booking site keeps, before GST on the commission.")
     purpose = models.CharField(max_length=200, blank=True)
     special_requests = models.TextField(blank=True)
 
@@ -116,6 +119,8 @@ class Booking(AuditModel):
     class Meta:
         ordering = ["-check_in", "-id"]
         indexes = [models.Index(fields=["property", "check_in", "check_out"])]
+        constraints = [models.UniqueConstraint(fields=["source", "ota_ref"], condition=models.Q(from_channel=True),
+                                               name="one_booking_per_site_reference")]
 
     def __str__(self):
         return self.booking_no or f"Booking {self.pk}"
@@ -178,12 +183,17 @@ class BookingRoom(models.Model):
     room = models.ForeignKey("rooms.Room", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     rate = models.DecimalField(max_digits=10, decimal_places=2, help_text="Average rate per night, before discount")
     net_rate = models.DecimalField(max_digits=10, decimal_places=2, help_text="Average rate per night after discount")
+    night_rates = models.JSONField(default=dict, blank=True, help_text="Booked price of each night, before discount. "
+                                   "The bill uses these, so a later rate change does not alter a booking.")
 
     class Meta:
         ordering = ["room_category__display_order", "id"]
 
     def __str__(self):
         return f"{self.booking} {self.room_category.code} {self.room or ''}".strip()
+
+    def rate_on(self, night) -> Decimal:
+        return Decimal(self.night_rates.get(night.isoformat(), self.rate))
 
 
 class ApprovalRequest(models.Model):

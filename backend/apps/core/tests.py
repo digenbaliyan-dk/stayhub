@@ -55,13 +55,15 @@ class AccessRulesTest(SeededTestCase):
         r = self.client_for("clm.nainital").post("/api/masters/org/property/", {"name": "x"}, format="json")
         self.assertEqual(r.status_code, 403)
 
-    def test_rates_edit_needs_cluster_level(self):
+    def test_rate_card_edit_needs_head_office(self):
         tariff_url = "/api/masters/tariffs/tariff/"
         pm = self.client_for("pm.sukhatal")
         tid = pm.get(tariff_url).data["results"][0]["id"]
         self.assertEqual(pm.patch(f"{tariff_url}{tid}/", {"base_rate": "1"}).status_code, 403)
         clm = self.client_for("clm.nainital")
-        self.assertEqual(clm.patch(f"{tariff_url}{tid}/", {"base_rate": "4000"}).status_code, 200)
+        self.assertEqual(clm.patch(f"{tariff_url}{tid}/", {"base_rate": "4000"}).status_code, 403)
+        ho = self.client_for("ho.admin")
+        self.assertEqual(ho.patch(f"{tariff_url}{tid}/", {"base_rate": "4000"}).status_code, 200)
 
     def test_only_super_admin_manages_users(self):
         self.assertEqual(self.client_for("ho.admin").get("/api/users/").status_code, 403)
